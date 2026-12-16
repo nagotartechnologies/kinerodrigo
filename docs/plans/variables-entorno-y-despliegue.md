@@ -9,7 +9,7 @@
 El archivo `.env.local` contiene **credenciales privadas** que dan acceso real a:
 - La base de datos de producción (Turso)
 - El almacenamiento de archivos (Cloudinary)
-- La API de WhatsApp (Green API)
+- La API de WhatsApp (OpenWA)
 - El sistema de autenticación (JWT)
 
 **Este archivo NUNCA debe ser compartido, subido a GitHub, enviado por correo ni incluido en un zip del código fuente.**
@@ -20,7 +20,7 @@ Ya está protegido por `.gitignore`, lo que significa que Git no lo rastrea. Per
 
 ## ¿Qué pasa si instalo esto en un entorno nuevo?
 
-Si el software se traspasa a otro cliente, otro desarrollador, o se despliega en una cuenta diferente de Netlify, **las credenciales del `.env.local` actual NO sirven**. Esas credenciales apuntan a cuentas específicas (la cuenta de Turso, la cuenta de Cloudinary, la cuenta de Green API del propietario actual). Usar las mismas en otro entorno implica que:
+Si el software se traspasa a otro cliente, otro desarrollador, o se despliega en una cuenta diferente de Netlify, **las credenciales del `.env.local` actual NO sirven**. Esas credenciales apuntan a cuentas específicas (la cuenta de Turso, la cuenta de Cloudinary, la cuenta de OpenWA del propietario actual). Usar las mismas en otro entorno implica que:
 
 1. Los datos del cliente original podrían ser vistos o modificados desde el nuevo entorno.
 2. Los límites de uso (almacenamiento, mensajes enviados, consultas a la BD) se comparten entre ambos entornos.
@@ -70,25 +70,24 @@ Los archivos existentes viven en la carpeta `kine-citas/pacientes/` de la cuenta
 
 ---
 
-### Mensajería WhatsApp — Green API
+### Mensajería WhatsApp — OpenWA
 
 ```env
-GREEN_API_INSTANCE_ID=1234567890
-GREEN_API_TOKEN=abcdef1234567890abcdef
-GREEN_API_URL=https://api.green-api.com
-GREEN_API_TEST_MODE=false
+OPENWA_BASE_URL=https://openwa.nagotartech.com
+OPENWA_API_KEY=owa_k1_...
+OPENWA_SESSION_ID=uuid-de-la-sesion
+OPENWA_WEBHOOK_SECRET=secreto-opcional
 WHATSAPP_TEST_MODE=false
 ```
 
-Green API conecta el sistema al número de WhatsApp del kinesiólogo. Cada instancia de Green API corresponde a un número de teléfono específico escaneado con QR. Para configurar en un entorno nuevo:
+OpenWA es el gateway propio de Nagotar Tech. Cada sesión corresponde a un número de WhatsApp conectado por QR. Para configurar en un entorno nuevo:
 
-1. Crear cuenta en [https://green-api.com](https://green-api.com)
-2. Crear una instancia nueva
-3. Escanear el QR con el número de WhatsApp del nuevo propietario
-4. Copiar el `Instance ID` y el `API Token` desde el panel
-5. Configurar la URL del webhook en Green API: `https://tu-dominio.netlify.app/api/webhook/whatsapp`
+1. Listar las sesiones con `GET /api/sessions` (header `X-API-Key`) y confirmar que la del kinesiólogo esté `ready`; copiar su UUID.
+2. Obtener una API key con rol `operator` o `admin` (idealmente restringida a esa sesión).
+3. Configurar `OPENWA_BASE_URL`, `OPENWA_API_KEY` y `OPENWA_SESSION_ID` en `.env.local`/Netlify, o guardarlos desde Configuración → WhatsApp → Gestionar Proveedores (claves `openwa_base_url`, `openwa_api_key`, `openwa_session_id` en `configuraciones`; tienen prioridad sobre env).
+4. Registrar el webhook de la sesión apuntando a `https://tu-dominio.netlify.app/api/webhook/whatsapp` con el evento `message.received`. Si se define `OPENWA_WEBHOOK_SECRET`, configurar el mismo secreto en el webhook: OpenWA firmará cada entrega con `X-OpenWA-Signature` (HMAC-SHA256 del body crudo).
 
-`GREEN_API_TEST_MODE=true` o `WHATSAPP_TEST_MODE=true` activa un modo simulado donde los mensajes NO se envían realmente. Útil para pruebas. En producción debe estar en `false`.
+`WHATSAPP_TEST_MODE=true` activa un modo simulado donde los mensajes NO se envían realmente. Útil para pruebas. En producción debe estar en `false`. El valor legacy `greenapi` en `configuraciones.whatsapp_provider` se normaliza a `openwa`.
 
 ---
 
@@ -125,7 +124,7 @@ Se usa para construir la URL del webhook de WhatsApp en el diagnóstico. Debe co
 |---|---|---|
 | Turso | Base de datos | turso.tech |
 | Cloudinary | Documentos e imágenes de pacientes | cloudinary.com |
-| Green API | Envío de mensajes WhatsApp | green-api.com |
+| OpenWA | Envío de mensajes WhatsApp | OpenWA (gateway propio de Nagotar Tech) |
 | Netlify | Hosting del sistema | netlify.com |
 
 ---
@@ -133,7 +132,7 @@ Se usa para construir la URL del webhook de WhatsApp en el diagnóstico. Debe co
 ## Pasos para instalar en un entorno nuevo desde cero
 
 1. **Clonar el repositorio** (sin el `.env.local` del propietario anterior).
-2. **Crear cuentas nuevas** en Turso, Cloudinary y Green API.
+2. **Crear cuentas nuevas** en Turso y Cloudinary, y obtener una sesión/API key de OpenWA.
 3. **Importar la base de datos** si se desea mantener los datos:
    - Exportar desde la cuenta original: `turso db shell bd-original .dump > datos.sql`
    - Crear nueva BD en Turso: `turso db create bd-nueva`
@@ -142,7 +141,7 @@ Se usa para construir la URL del webhook de WhatsApp en el diagnóstico. Debe co
 5. **Probar localmente**: `pnpm run dev` (NO usar `npm`).
 6. **Configurar variables en Netlify**: Panel → Site configuration → Environment variables. Agregar cada variable igual que en `.env.local`.
 7. **Desplegar**: `pnpm run build && netlify deploy --prod`
-8. **Configurar webhook de WhatsApp** en el panel de Green API con la URL del nuevo dominio.
+8. **Configurar webhook de WhatsApp** en OpenWA apuntando a `https://tu-dominio.netlify.app/api/webhook/whatsapp` con el evento `message.received`.
 9. **Correr la migración de episodios** visitando `GET /api/db/migrate/episodios` una sola vez (solo si se importaron datos de una versión anterior al sistema de episodios).
 
 ---

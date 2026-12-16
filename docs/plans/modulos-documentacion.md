@@ -93,7 +93,7 @@ Permite personalizar el sistema para que se adapte al kinesiólogo.
 **¿Qué podés hacer?**
 - Configurar los horarios de atención (días y horas disponibles).
 - Bloquear fechas u horarios específicos (vacaciones, feriados, etc.).
-- Conectar o cambiar el proveedor de WhatsApp para envío de recordatorios (Green API u otro).
+- Conectar o cambiar el proveedor de WhatsApp para envío de recordatorios (OpenWA u otro).
 - Ajustar datos del perfil (nombre del profesional, etc.).
 
 ---
@@ -156,6 +156,6 @@ Cada vez que un paciente llega por una lesión distinta, se crea un episodio nue
 - **Frontend**: Next.js 14, React, TypeScript, CSS propio (sin Tailwind).
 - **Base de datos**: Turso (SQLite distribuido en la nube).
 - **Almacenamiento de archivos**: Cloudinary.
-- **Mensajería**: WhatsApp vía Green API.
+- **Mensajería**: WhatsApp vía OpenWA (gateway propio de Nagotar Tech).
 - **Deploy**: Netlify (https://rodrigoulloakine.netlify.app).
 - **Build**: siempre con `pnpm run build`, nunca con `npm`.

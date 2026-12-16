@@ -190,7 +190,7 @@ Mensajes de WhatsApp enviados por cada cita, y su estado de respuesta.
 |---|---|---|
 | `id` | INTEGER PK | Autoincrement |
 | `cita_id` | INTEGER FK | → `citas.id` ON DELETE CASCADE |
-| `mensaje_id` | TEXT | ID del mensaje devuelto por Green API |
+| `mensaje_id` | TEXT | ID del mensaje devuelto por OpenWA (u otro proveedor) |
 | `telefono` | TEXT | Número de destino (con código de país) |
 | `mensaje` | TEXT | Texto enviado |
 | `estado` | TEXT | `enviado` / `confirmado` / `cancelado` / `reagendar` |
@@ -201,7 +201,7 @@ Mensajes de WhatsApp enviados por cada cita, y su estado de respuesta.
 | `error_respuesta` | TEXT | Error al enviar la respuesta automática |
 | `enviado_at` / `created_at` | TEXT | ISO 8601 |
 
-**Ventana de respuesta:** el webhook acepta respuestas hasta 24 horas después de `enviado_at`.
+**Ventana de respuesta:** el webhook acepta respuestas hasta 48 horas después de `enviado_at`.
 
 ---
 

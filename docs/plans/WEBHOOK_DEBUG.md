@@ -1,193 +1,155 @@
-# 🔧 Diagnóstico de Webhook WhatsApp
+# 🔧 Diagnóstico de Webhook WhatsApp (OpenWA)
 
 ## Problema: Las citas no se confirman automáticamente
 
-### ✅ Checklist de Verificación
+### ✅ Checklist de verificación
 
-#### 1. **Verificar que Green API está configurado correctamente**
+#### 1. Configuración de OpenWA
+
+```env
+OPENWA_BASE_URL=https://openwa.nagotartech.com
+OPENWA_API_KEY=owa_k1_...
+OPENWA_SESSION_ID=uuid-de-la-sesion
+OPENWA_WEBHOOK_SECRET=secreto-opcional
+WHATSAPP_TEST_MODE=false
+```
+
+También se pueden guardar en **Configuración → WhatsApp → Gestionar Proveedores**.
+
+#### 2. Sesión `ready`
 
 ```bash
-# En .env.local debe tener:
-GREEN_API_INSTANCE_ID="tu-instance-id-real"
-GREEN_API_TOKEN="tu-token-real"
-GREEN_API_TEST_MODE="false"  # IMPORTANTE: debe ser false
+curl "https://openwa.nagotartech.com/api/sessions" \
+  -H "X-API-Key: $OPENWA_API_KEY"
 ```
 
-#### 2. **Verificar que el webhook está configurado en Green API**
+Busca la sesión del kinesiólogo (teléfono del consultorio) y copia su `id` (UUID). Debe estar `ready`.
 
-Ve a: https://console.green-api.com
-
-1. Selecciona tu instancia
-2. Ve a **Settings → API**
-3. En la sección **Webhooks**:
-   - **Webhook URL**: `https://silver-vans-tap.loca.lt/api/webhook/whatsapp`
-   - **Activar**: ✅ `Receive webhooks on incoming messages and files`
-   - **Guardar cambios**
-
-#### 3. **Verificar que el túnel está activo**
+#### 3. Webhook registrado en OpenWA
 
 ```bash
-# En una terminal separada, ejecuta:
-lt --port 3000
-
-# Deberías ver algo como:
-# your url is: https://silver-vans-tap.loca.lt
+curl "https://openwa.nagotartech.com/api/webhooks" \
+  -H "X-API-Key: $OPENWA_API_KEY"
 ```
 
-⚠️ **IMPORTANTE**: La URL del túnel cambia cada vez que lo reinicias. Si reinicias el túnel, debes actualizar la URL en Green API.
+Debe existir un webhook activo para la sesión con:
 
-#### 4. **Probar el webhook manualmente**
+- `url`: `https://rodrigoulloakine.netlify.app/api/webhook/whatsapp`
+- `events`: `["message.received"]`
 
-Abre en el navegador (reemplaza el ID de la cita):
-```
-http://localhost:3000/api/webhook/test?citaId=3&accion=confirmar
-```
+Si no existe, regístralo:
 
-Deberías ver:
-```json
-{
-  "success": true,
-  "message": "Cita confirmada exitosamente",
-  "cita": { ... }
-}
+```bash
+curl -X POST "https://openwa.nagotartech.com/api/sessions/$OPENWA_SESSION_ID/webhooks" \
+  -H "X-API-Key: $OPENWA_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "url": "https://rodrigoulloakine.netlify.app/api/webhook/whatsapp", "events": ["message.received"] }'
 ```
 
-#### 5. **Ver logs del servidor**
+#### 4. Probar manualmente
 
-En la terminal donde corre `npm run dev`, deberías ver:
+Cambiar el estado de una cita sin webhook:
 
-**Cuando envías un recordatorio:**
 ```
-🧪 MODO DE PRUEBA - WhatsApp  (si está en modo prueba)
-📱 Teléfono: +56948881923
-💬 Mensaje: ...
+GET /api/webhook/test?citaId=3&accion=confirmar
 ```
 
-**Cuando el paciente responde:**
+Simular una entrega de OpenWA al webhook (útil en local con túnel o contra producción con sesión iniciada):
+
+```bash
+curl -X POST "https://rodrigoulloakine.netlify.app/api/webhook/whatsapp" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "event": "message.received",
+    "timestamp": "2026-02-02T10:00:00.000Z",
+    "sessionId": "uuid-de-la-sesion",
+    "idempotencyKey": "msg_uuid_3EB0ABC123_webhookId",
+    "deliveryId": "dlv_1234",
+    "data": {
+      "id": "true_56912345678@c.us_3EB0ABC123",
+      "from": "56912345678@c.us",
+      "body": "confirmar",
+      "type": "text",
+      "fromMe": false
+    }
+  }'
 ```
-📱 Webhook WhatsApp recibido: { ... }
-📞 Mensaje de 56948881923: "confirmar"
-🔍 Buscando recordatorio para teléfono: ...
-✅ Recordatorio encontrado para cita #3
+
+Nota: en producción, si `OPENWA_WEBHOOK_SECRET` está definido, el POST directo requiere la firma `X-OpenWA-Signature: sha256=<hmac-sha256(body crudo)>`; sin firma responderá `401`.
+
+#### 5. Ver logs del servidor
+
+Con `pnpm run dev`:
+
+```
+🧪 MODO DE PRUEBA - WhatsApp  (si WHATSAPP_TEST_MODE=true)
+📤 [WhatsApp → OpenWA] ...
+📩 OpenWA: evento=message.received, msg=true_...
+📱 De 569...: "confirmar"
+🧠 Intención: CONFIRMAR (...)
 ✅ Cita #3 CONFIRMADA
 ```
 
-## 🐛 Problemas Comunes
+---
+
+## 🐛 Problemas comunes
 
 ### Problema 1: No llegan webhooks
 
-**Síntomas**: No ves logs de "📱 Webhook WhatsApp recibido"
+**Síntomas:** no aparece `📩 OpenWA: evento=...` en logs.
 
-**Soluciones**:
-1. ✅ Verifica que el túnel esté activo (`lt --port 3000`)
-2. ✅ Verifica que la URL del webhook en Green API sea correcta
-3. ✅ Verifica que "Receive webhooks on incoming messages" esté activado
-4. ✅ Reinicia el servidor (`npm run dev`)
+**Soluciones:**
+1. Verifica que el webhook esté activo y apunte a la URL correcta (`GET /api/webhooks` o panel OpenWA).
+2. Verifica que `events` incluya `message.received`.
+3. Prueba el endpoint `GET /api/webhook/whatsapp` (debe responder JSON con `success: true`).
+4. En local, expón el servidor con un túnel HTTPS y registra esa URL en OpenWA.
 
-### Problema 2: Webhook llega pero no encuentra recordatorio
+### Problema 2: Webhook responde 401
 
-**Síntomas**: Ves "❌ No se encontró recordatorio pendiente"
+**Síntoma:** OpenWA registra entregas fallidas con `401`.
 
-**Soluciones**:
-1. ✅ Verifica que el recordatorio se haya enviado (debe estar en la BD)
-2. ✅ Verifica que el número de teléfono coincida
-3. ✅ Verifica que el recordatorio no tenga respuesta previa
+**Causa:** `OPENWA_WEBHOOK_SECRET` definido en la app pero el webhook de OpenWA no tiene el mismo `secret`, o el proxy modificó el body.
 
-**Ver recordatorios en la BD**:
-```bash
-sqlite3 database.db "SELECT * FROM recordatorios ORDER BY enviado_at DESC LIMIT 5;"
-```
+**Solución:** iguala ambos secretos o quita `OPENWA_WEBHOOK_SECRET` temporalmente (las entregas sin secreto se aceptan).
 
-### Problema 3: Modo de prueba activado
+### Problema 3: Webhook llega pero no encuentra recordatorio
 
-**Síntomas**: Ves "🧪 MODO DE PRUEBA - WhatsApp"
+**Síntoma:** log `❌ Sin recordatorio pendiente para ...`.
 
-**Solución**:
-```bash
-# En .env.local cambiar:
-GREEN_API_TEST_MODE="false"
-
-# Reiniciar servidor:
-npm run dev
-```
+**Soluciones:**
+1. Confirma que el paciente tenga el mismo número (los últimos 8 dígitos se comparan).
+2. Verifica que el recordatorio esté `estado = 'enviado'` y `respuesta IS NULL`.
+3. La búsqueda por teléfono tiene ventana de 48 h desde `enviado_at`.
+4. Si respondió citando el mensaje, revisa que `data.quotedMessage.id` coincida con `recordatorios.mensaje_id`.
 
 ### Problema 4: Respuesta no reconocida
 
-**Síntomas**: Ves "⚠️ Respuesta no reconocida"
+**Síntoma:** log `🤔 No logré entender...` o re-prompt enviado.
 
-**Solución**: El paciente debe responder exactamente:
-- `CONFIRMAR` o `1`
-- `CANCELAR` o `2`
-- `REAGENDAR` o `3`
+**Solución:** el paciente debe responder texto como `1`/`confirmar`, `2`/`cancelar`, `3`/`reagendar` (se aceptan variantes y chilenismos). El re-prompt se envía una sola vez por recordatorio.
 
-(No distingue mayúsculas/minúsculas)
+### Problema 5: No se envía el mensaje de respuesta automática
 
-## 🧪 Prueba Completa
+**Síntoma:** `recordatorios.error_respuesta` tiene un error.
 
-### Paso 1: Enviar recordatorio
-1. Abre el dashboard
-2. Ve a una cita
-3. Click en el botón de WhatsApp
-4. Verifica que llegue el mensaje
+**Soluciones:**
+1. Verifica sesión `ready` en OpenWA y permisos de la API key.
+2. Revisa los errores en `GET /api/diagnostico` o `/api/webhook/whatsapp/diagnostico`.
+3. Reintenta envíos fallidos con `GET /api/webhook/whatsapp/enviar-respuesta`.
 
-### Paso 2: Responder desde WhatsApp
-1. Desde tu teléfono, responde: `CONFIRMAR` o `1`
-2. Deberías recibir mensaje de confirmación
-3. La cita debe cambiar a "confirmada" en el dashboard
+---
 
-### Paso 3: Verificar logs
-En la consola del servidor deberías ver:
-```
-📱 Webhook WhatsApp recibido: ...
-📞 Mensaje de 56948881923: "confirmar"
-✅ Recordatorio encontrado para cita #3
-✅ Cita #3 CONFIRMADA
-```
+## 🧪 Prueba completa
 
-## 📞 Verificar Estado Actual
+1. Envía un recordatorio manual desde Citas (botón WhatsApp).
+2. Responde desde el teléfono del paciente con `confirmar` o `1`.
+3. Verifica logs y que la cita pase a `confirmada`.
+4. Revisa el badge **Respuestas** en Citas cuando cancele o pida reagendar.
 
-### Ver configuración actual:
-```bash
-# Ver variables de entorno
-cat .env.local | grep GREEN_API
+---
 
-# Ver recordatorios recientes
-sqlite3 database.db "SELECT r.id, r.cita_id, r.telefono, r.estado, r.respuesta, r.enviado_at FROM recordatorios r ORDER BY r.enviado_at DESC LIMIT 10;"
+## 📝 Notas
 
-# Ver citas recientes
-sqlite3 database.db "SELECT id, paciente_id, fecha, hora, estado FROM citas ORDER BY created_at DESC LIMIT 10;"
-```
-
-## 🆘 Si nada funciona
-
-1. **Reinicia todo**:
-   ```bash
-   # Detener servidor (Ctrl+C)
-   # Detener túnel (Ctrl+C)
-   
-   # Reiniciar túnel
-   lt --port 3000
-   
-   # Copiar nueva URL
-   # Actualizar webhook en Green API
-   
-   # Reiniciar servidor
-   npm run dev
-   ```
-
-2. **Prueba manual**:
-   ```
-   http://localhost:3000/api/webhook/test?citaId=TU_CITA_ID&accion=confirmar
-   ```
-
-3. **Verifica que Green API esté funcionando**:
-   - Ve a https://console.green-api.com
-   - Verifica que la instancia esté "Authorized" (verde)
-   - Envía un mensaje de prueba desde el panel
-
-## 📝 Notas Importantes
-
-- ⏰ El túnel (`lt`) expira y cambia de URL cada vez que lo reinicias
-- 🔄 Debes actualizar la URL del webhook en Green API cada vez que cambies el túnel
-- 🚀 En producción (Railway/Vercel), la URL será permanente
-- 📱 El número de teléfono debe coincidir entre el paciente y el recordatorio
+- El formato de entrega de OpenWA v0.30.x es `{ event, timestamp, sessionId, idempotencyKey, deliveryId, data }`; el mensaje está en `data`.
+- La firma es HMAC-SHA256 sobre el **body crudo** exacto y viaja en `X-OpenWA-Signature` como `sha256=<hex>`.
+- El webhook deduplica por `idMessage`/`idempotencyKey` en la tabla `webhook_mensajes`.

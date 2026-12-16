@@ -2,21 +2,31 @@ import { NextResponse } from 'next/server';
 import db from '@/lib/db';
 import { requireAuth } from '@/lib/auth';
 
+const OPENWA_BASE_URL_POR_DEFECTO = 'https://openwa.nagotartech.com';
+
 export async function GET(request: Request) {
   const noAutorizado = await requireAuth(request);
   if (noAutorizado) return noAutorizado;
 
   try {
-    // Verificar configuración de Green API
-    const greenApiConfig = {
-      instanceId: process.env.GREEN_API_INSTANCE_ID || 'NO CONFIGURADO',
-      hasToken: !!process.env.GREEN_API_TOKEN,
-      testMode: process.env.GREEN_API_TEST_MODE === 'true',
-      url: process.env.GREEN_API_URL || 'https://api.green-api.com'
+    // La configuración guardada en la app tiene prioridad sobre las variables de entorno
+    const configFilas: any[] = await db.prepare(`
+      SELECT clave, valor FROM configuraciones
+      WHERE clave IN ('openwa_api_key', 'openwa_session_id', 'openwa_base_url')
+    `).all();
+    const config: Record<string, string> = {};
+    for (const fila of configFilas) {
+      if (fila.clave) config[String(fila.clave)] = String(fila.valor || '');
+    }
+
+    const openwa = {
+      baseUrl: config.openwa_base_url || process.env.OPENWA_BASE_URL || OPENWA_BASE_URL_POR_DEFECTO,
+      hasApiKey: !!(config.openwa_api_key || process.env.OPENWA_API_KEY),
+      hasSessionId: !!(config.openwa_session_id || process.env.OPENWA_SESSION_ID),
+      testMode: process.env.WHATSAPP_TEST_MODE === 'true',
     };
 
-    // Obtener estadísticas de recordatorios
-    const recordatoriosStats: any = db.prepare(`
+    const recordatoriosStats: any = await db.prepare(`
       SELECT 
         COUNT(*) as total,
         SUM(CASE WHEN respuesta IS NOT NULL THEN 1 ELSE 0 END) as con_respuesta,
@@ -27,8 +37,7 @@ export async function GET(request: Request) {
       FROM recordatorios
     `).get();
 
-    // Obtener últimos 5 recordatorios
-    const ultimosRecordatorios = db.prepare(`
+    const ultimosRecordatorios = await db.prepare(`
       SELECT 
         r.id,
         r.cita_id,
@@ -48,8 +57,7 @@ export async function GET(request: Request) {
       LIMIT 5
     `).all();
 
-    // Obtener citas pendientes de confirmación
-    const citasPendientes = db.prepare(`
+    const citasPendientes = await db.prepare(`
       SELECT 
         c.id,
         c.fecha,
@@ -60,7 +68,7 @@ export async function GET(request: Request) {
         (SELECT COUNT(*) FROM recordatorios WHERE cita_id = c.id) as recordatorios_enviados
       FROM citas c
       INNER JOIN pacientes p ON c.paciente_id = p.id
-      WHERE c.estado = 'programada'
+      WHERE c.estado IN ('pendiente', 'confirmada')
         AND c.fecha >= date('now')
       ORDER BY c.fecha, c.hora
       LIMIT 10
@@ -69,11 +77,10 @@ export async function GET(request: Request) {
     return NextResponse.json({
       success: true,
       timestamp: new Date().toISOString(),
-      greenApi: {
-        configurado: greenApiConfig.instanceId !== 'NO CONFIGURADO' && greenApiConfig.hasToken,
-        modoTest: greenApiConfig.testMode,
-        instanceId: greenApiConfig.instanceId === 'NO CONFIGURADO' ? 'NO CONFIGURADO' : greenApiConfig.instanceId.substring(0, 4) + '...',
-        url: greenApiConfig.url
+      openwa: {
+        configurado: openwa.hasApiKey && openwa.hasSessionId,
+        baseUrl: openwa.baseUrl,
+        modoTest: openwa.testMode,
       },
       estadisticas: {
         recordatorios: {
@@ -82,43 +89,46 @@ export async function GET(request: Request) {
           sinRespuesta: recordatoriosStats.sin_respuesta || 0,
           confirmadas: recordatoriosStats.confirmadas || 0,
           canceladas: recordatoriosStats.canceladas || 0,
-          reagendadas: recordatoriosStats.reagendadas || 0
-        }
+          reagendadas: recordatoriosStats.reagendadas || 0,
+        },
       },
       ultimosRecordatorios,
       citasPendientes,
-      recomendaciones: getRecomendaciones(greenApiConfig, recordatoriosStats)
+      recomendaciones: getRecomendaciones(openwa, recordatoriosStats),
     });
   } catch (error: any) {
     console.error('Error en diagnóstico:', error);
     return NextResponse.json({
       success: false,
-      error: error.message
+      error: 'Error al obtener diagnóstico',
     }, { status: 500 });
   }
 }
 
-function getRecomendaciones(config: any, stats: any) {
+function getRecomendaciones(
+  config: { hasApiKey: boolean; hasSessionId: boolean; testMode: boolean },
+  stats: any
+) {
   const recomendaciones = [];
 
-  if (config.instanceId === 'NO CONFIGURADO' || !config.hasToken) {
+  if (!config.hasApiKey || !config.hasSessionId) {
     recomendaciones.push({
       tipo: 'error',
-      mensaje: 'Green API no está configurado. Configura GREEN_API_INSTANCE_ID y GREEN_API_TOKEN en .env.local'
+      mensaje: 'OpenWA no está configurado. Configura OPENWA_API_KEY y OPENWA_SESSION_ID en Configuración → WhatsApp o en las variables de entorno.'
     });
   }
 
   if (config.testMode) {
     recomendaciones.push({
       tipo: 'warning',
-      mensaje: 'Modo de prueba activado. Los mensajes no se envían realmente. Cambia GREEN_API_TEST_MODE a "false" en .env.local'
+      mensaje: 'Modo de prueba activado (WHATSAPP_TEST_MODE=true). Los mensajes no se envían realmente.'
     });
   }
 
   if (stats.total > 0 && stats.con_respuesta === 0) {
     recomendaciones.push({
       tipo: 'warning',
-      mensaje: 'Se han enviado recordatorios pero no hay respuestas. Verifica que el webhook esté configurado correctamente en Green API.'
+      mensaje: 'Se han enviado recordatorios pero no hay respuestas. Verifica que el webhook esté configurado correctamente en OpenWA.'
     });
   }
 

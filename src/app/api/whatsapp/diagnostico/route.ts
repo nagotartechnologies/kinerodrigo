@@ -15,13 +15,15 @@ export async function GET(request: NextRequest) {
     const configAll: any = await db.prepare(`
       SELECT clave, valor 
       FROM configuraciones 
-      WHERE clave IN ('greenapi_instance_id', 'greenapi_token', 'whatsapp_provider', 'ultramsg_instance_id', 'ultramsg_token')
+      WHERE clave IN ('openwa_api_key', 'openwa_session_id', 'openwa_base_url', 'whatsapp_provider', 'ultramsg_instance_id', 'ultramsg_token')
     `).all();
 
     const config: Record<string, string> = {};
     configAll.forEach((c: any) => {
       if (c.clave === 'whatsapp_provider') {
-        config[c.clave] = c.valor || 'auto';
+        config[c.clave] = c.valor === 'greenapi' ? 'openwa' : (c.valor || 'auto');
+      } else if (c.clave === 'openwa_base_url') {
+        config[c.clave] = c.valor || 'https://openwa.nagotartech.com';
       } else {
         config[c.clave] = c.valor ? '✅ Configurado' : '❌ No configurado';
       }
@@ -170,8 +172,9 @@ export async function GET(request: NextRequest) {
       diagnostico: {
         configuracion: {
           proveedor_activo: proveedorActivo,
-          greenapi_instance_id: config['greenapi_instance_id'] || '❌ No configurado',
-          greenapi_token: config['greenapi_token'] || '❌ No configurado',
+          openwa_api_key: config['openwa_api_key'] || '❌ No configurado',
+          openwa_session_id: config['openwa_session_id'] || '❌ No configurado',
+          openwa_base_url: config['openwa_base_url'] || 'https://openwa.nagotartech.com',
           ultramsg_instance_id: config['ultramsg_instance_id'] || '❌ No configurado',
           ultramsg_token: config['ultramsg_token'] || '❌ No configurado',
           test_mode: testMode ? '⚠️ ACTIVO (mensajes simulados)' : '✅ Desactivado (mensajes reales)',

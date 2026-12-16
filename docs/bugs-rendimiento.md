@@ -42,10 +42,10 @@ Fase 4: Implementation — pendiente
 - **Archivos:**
   - `src/app/api/pacientes/route.ts:19` — `console.log('📊 Pacientes obtenidos:', pacientes?.length || 0)` en cada request
   - `src/app/api/citas/[id]/recordatorio/route.ts:31-48` — múltiples console.log con datos completos de la cita
-  - `src/app/api/whatsapp/check-responses/route.ts:22-218` — **30+ console.log** por cada llamada, incluyendo `JSON.stringify` de notificaciones completas
   - `src/app/dashboard/page.tsx:211,220` — console.log en `inicializarCronAutomatico` en cada carga del dashboard
 - **Causa:** Logging de debug leftover en código de producción
-- **Impacto:** Cada llamada a la API de pacientes imprime en consola del servidor. La API de check-responses hace 30+ console.log con JSON.stringify de objetos grandes, ralentizando el procesamiento de respuestas de WhatsApp
+- **Impacto:** Cada llamada a la API de pacientes imprime en consola del servidor.
+- **Nota:** `src/app/api/whatsapp/check-responses/route.ts` (30+ console.log con JSON.stringify) se eliminó al reemplazar Green API por OpenWA.
 - **Prioridad:** Alta
 - **Fix propuesto:** Eliminar o envolver en `if (process.env.NODE_ENV === 'development')` todos los console.log en APIs
 
@@ -94,14 +94,8 @@ Fase 4: Implementation — pendiente
 - **Fix propuesto:** Eliminar o envolver en `if (process.env.NODE_ENV === 'development')`
 
 ### Bug 10: 30+ `console.log` en `whatsapp/check-responses`
-- **Archivo:** `src/app/api/whatsapp/check-responses/route.ts:22-218`
-- **Causa:** Cada llamada a esta API produce 30+ console.log incluyendo:
-  - `JSON.stringify(notification, null, 2)` de cada notificación
-  - `JSON.stringify(msg, null, 2)` de cada mensaje
-  - Log de URLs, tokens parciales, estados, etc.
-- **Impacto:** Ralentiza el procesamiento de respuestas de WhatsApp. En producción con tráfico real, esto puede agregar segundos de latencia
-- **Prioridad:** Media
-- **Fix propuesto:** Eliminar todos los console.log de debug o reemplazar con un logger condicional
+- **Archivo:** `src/app/api/whatsapp/check-responses/route.ts:22-218` (eliminado)
+- **Estado:** ✅ Resuelto al eliminar la ruta de polling de Green API; OpenWA entrega las respuestas por webhook.
 
 ---
 
@@ -121,4 +115,4 @@ Fase 4: Implementation — pendiente
 | 12 | api/gastos-fijos PATCH | consultas en bucle | Media | ✅ Corregido: 2 lecturas + 1 batch |
 | 13 | api/configuraciones POST | `get`/`run` async sin await en `db.transaction` | Alta | ✅ Corregido: 1 lectura + 1 batch |
 | 9 | page.tsx | 211,220 | Media | Pendiente |
-| 10 | check-responses | 22-218 | Media | Pendiente |
+| 10 | check-responses | 22-218 | Media | ✅ Resuelto: ruta eliminada (OpenWA usa webhook) |

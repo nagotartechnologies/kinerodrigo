@@ -78,7 +78,7 @@ export default function ConfigWhatsApp({ getConfigValue, handleEditarConfig, han
               <p className="config-item-label">
                 Proveedores de WhatsApp
               </p>
-              <p className="config-item-desc">Gestionar credenciales y seleccionar proveedor activo (Green API, Twilio, Meta Cloud API, etc.)</p>
+              <p className="config-item-desc">Gestionar credenciales y seleccionar proveedor activo (OpenWA, Twilio, Meta Cloud API, etc.)</p>
             </div>
             <button 
               className="btn-primary" 

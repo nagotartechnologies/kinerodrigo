@@ -21,7 +21,7 @@ Sistema de gestión clínica para el kinesiólogo **Rodrigo Ulloa**. Lo desarrol
 | Validación | **Zod 4**: esquemas en `src/lib/schemas/*`, aplicados con `validarBody()` de `src/lib/validacion.ts` |
 | Auth | JWT (`jsonwebtoken`) en la cookie httpOnly `auth-token`, con `bcryptjs` (costo 12; los hashes viejos de costo 8 siguen validando) |
 | Archivos | Cloudinary (documentos de pacientes en `kine-citas/pacientes/`, máx. 4 MB por el límite de body de Netlify; logo en `kine-citas/logo/`) |
-| WhatsApp | Multi-proveedor: Green API, Ultramsg, Twilio, Meta Cloud API, Wassenger |
+| WhatsApp | Multi-proveedor: OpenWA (gateway propio en `https://openwa.nagotartech.com`), Ultramsg, Twilio, Meta Cloud API, Wassenger |
 | PWA | Service worker propio y escrito a mano en `public/sw.js` (network-first solo para páginas y limpieza de cachés viejas). `next-pwa` se desinstaló: su plugin de webpack no corre con Turbopack. La lógica cliente está en `src/lib/pwa.ts` y `components/AppPwa.tsx` (ver "PWA: instalación y versiones") |
 | Deploy | Netlify, con Scheduled Functions en `netlify/functions/` |
 | Alternativa | `server.js` (servidor HTTP propio, `pnpm start`). Los scripts PM2 se quitaron porque `ecosystem.config.js` no existía |
@@ -48,14 +48,14 @@ netlify deploy --prod   # deploy (solo cuando el usuario lo ordene)
 TURSO_DATABASE_URL, TURSO_AUTH_TOKEN          # obligatorias: db.ts lanza un error si faltan
 JWT_SECRET                                    # obligatoria: sin ella no se puede iniciar sesión (ya no hay fallback). Generar con openssl rand -base64 48
 CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET
-GREEN_API_INSTANCE_ID, GREEN_API_TOKEN, GREEN_API_URL, GREEN_API_TEST_MODE
+OPENWA_BASE_URL, OPENWA_API_KEY, OPENWA_SESSION_ID  # gateway OpenWA; respaldo si no se guardan en Configuración → WhatsApp (claves `openwa_base_url`, `openwa_api_key`, `openwa_session_id`)
+OPENWA_WEBHOOK_SECRET                          # si está definido, el webhook exige X-OpenWA-Signature (HMAC-SHA256 del body crudo)
 WHATSAPP_TEST_MODE                            # true = TestProvider simulado, no envía nada
 NEXT_PUBLIC_APP_URL
 CRON_SECRET                                   # la Netlify Scheduled Function lo manda en x-cron-secret a /api/cron/recordatorios
-GREEN_API_WEBHOOK_TOKEN                       # si está definido, el webhook exige Authorization: Bearer <token> (configurar el mismo valor en "Webhook URL Token" de Green API)
 ```
 
-La plantilla completa está en `.env.example`. También están las credenciales de los otros proveedores de WhatsApp (Ultramsg, Twilio, Meta, Wassenger), que se leen en `src/lib/whatsapp/providers/*`. El detalle completo está en `docs/plans/variables-entorno-y-despliegue.md`.
+La plantilla completa está en `.env.example`. La configuración guardada desde la UI (`configuraciones`: `openwa_api_key`, `openwa_session_id`, `openwa_base_url`) tiene prioridad sobre las variables de entorno; los demás proveedores (Ultramsg, Twilio, Meta, Wassenger) también leen sus credenciales de `configuraciones` en `src/lib/whatsapp/providers/*`. El detalle completo está en `docs/plans/variables-entorno-y-despliegue.md`.
 
 ## Estructura
 
@@ -96,7 +96,8 @@ src/
     whatsapp.ts               # envío y formateo de plantillas
     whatsapp/factory.ts       # elige el proveedor (config 'whatsapp_provider' o 'auto')
     whatsapp/detectarIntencion.ts  # scoring de palabras (con chilenismos) -> CONFIRMAR/CANCELAR/REAGENDAR
-    whatsapp/providers/*      # greenapi, ultramsg, twilio, meta, wassenger (interfaz base.ts)
+    whatsapp/providers/*      # openwa, ultramsg, twilio, meta, wassenger (interfaz base.ts)
+    whatsapp/webhookOpenwa.ts # verificación de firma HMAC y parseo de entregas OpenWA
     cloudinary.ts
   components/DynamicFavicon.tsx, AppPwa.tsx
   components/ConfirmDialog.tsx  # ConfirmProvider + useConfirm(): reemplazo accesible de confirm()/alert()
@@ -165,7 +166,7 @@ const { changes, lastInsertRowid } = await db.prepare('INSERT ...').run(...param
    - `recordatorios.estado` puede ser `enviado`, `error` (fallo de envío, con `error_envio`; se reintenta) u `obsoleto` (la cita se movió de día u hora). Solo `enviado` evita que se reenvíe.
    - Al mover una cita (PUT `/api/citas/[id]`), sus recordatorios pasan a `obsoleto` y, si estaba `confirmada` o en `reagendar`, la cita vuelve a `pendiente`.
 3. El paciente responde y llega a `POST /api/webhook/whatsapp`:
-   - Valida `GREEN_API_WEBHOOK_TOKEN` si está definido. Deduplica por `idMessage` en la tabla `webhook_mensajes`.
+   - Valida la firma `X-OpenWA-Signature` con `OPENWA_WEBHOOK_SECRET` si está definida (HMAC-SHA256 del body crudo) y acepta el formato de OpenWA (`{ event, sessionId, idempotencyKey, data }`; `message.received` → `data.from`, `data.body`, `data.id`). También conserva el formato Ultramsg. Deduplica por `idMessage`/`idempotencyKey` en la tabla `webhook_mensajes`.
    - Busca el recordatorio por los **últimos 8 dígitos** del teléfono y `detectarIntencion` decide la intención (compara palabras completas y la negación solo mira las 3 palabras previas).
    - No modifica citas cerradas o pasadas. CONFIRMAR → `confirmada`. CANCELAR → `cancelada` (también la sesión vinculada), con `cancelacion_tardia=1` si faltan menos de `cancelacion_horas_minimas` h. REAGENDAR → `reagendar` (solo si `permitir_reagendar`).
    - El re-prompt por respuesta no reconocida se envía **una sola vez** por recordatorio (`reprompts`).
@@ -191,10 +192,10 @@ const { changes, lastInsertRowid } = await db.prepare('INSERT ...').run(...param
   ```
 
   Solo quedan públicas `auth/login`, `auth/logout`, `icon`, `manifest` y el webhook `webhook/whatsapp` (lo llama el proveedor). Los diagnósticos, migraciones y `webhook/whatsapp/enviar-respuesta` exigen sesión: se abren desde el navegador con la sesión iniciada. `/api/usuarios` además impide eliminar o desactivar el propio usuario y el último activo. Toda ruta nueva debe validar la sesión, salvo los webhooks.
-- Quedan `console.log` excesivos en las APIs de WhatsApp (`check-responses`, `citas/[id]/recordatorio`, webhook). Ver `docs/bugs-rendimiento.md`.
+- Quedan `console.log` excesivos en las APIs de WhatsApp (`citas/[id]/recordatorio`, webhook). Ver `docs/bugs-rendimiento.md`.
 - Los módulos son componentes gigantes: hay que editarlos de forma quirúrgica y respetar su estilo (estado local con `useState`, `fetch` directo a `/api/*`).
 - `README.md` y `docs/plans/modulos-documentacion.md` mencionan Next 14/15 y better-sqlite3. **La fuente de verdad es el código**.
-- `check-button-responses` está desactivada a propósito: el proveedor actual (Green API) entrega las respuestas por webhook.
+- `check-button-responses` está desactivada a propósito: el proveedor actual (OpenWA) entrega las respuestas por webhook. La antigua ruta `whatsapp/check-responses` (polling de Green API) se eliminó.
 
 ## Marca
 

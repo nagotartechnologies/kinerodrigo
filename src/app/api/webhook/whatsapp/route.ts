@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
 import db from '@/lib/db';
-import { timingSafeEqual } from 'crypto';
 import { 
   sendWhatsAppMessage,
   formatearMensajeConfirmacion, 
@@ -9,25 +8,15 @@ import {
   notificarProfesional
 } from '@/lib/whatsapp';
 import { detectarIntencion } from '@/lib/whatsapp/detectarIntencion';
+import {
+  esEntregaOpenWA,
+  mensajeEntranteOpenWA,
+  verificarFirmaOpenWA,
+} from '@/lib/whatsapp/webhookOpenwa';
 import { horasHastaCita } from '@/lib/horaChile';
 
 // Estados de cita sobre los que el paciente todavía puede responder
 const ESTADOS_RESPONDIBLES = ['pendiente', 'confirmada', 'reagendar'];
-
-/**
- * Valida el header Authorization que envía Green API cuando se configura
- * "Webhook URL Token" en la instancia. Si GREEN_API_WEBHOOK_TOKEN no está definido
- * se acepta todo (compatibilidad mientras se configura).
- */
-function webhookAutorizado(request: NextRequest): boolean {
-  const token = process.env.GREEN_API_WEBHOOK_TOKEN;
-  if (!token) return true;
-  const esperado = /^(Bearer|Basic) /.test(token) ? token : `Bearer ${token}`;
-  const recibido = request.headers.get('authorization') || '';
-  const a = Buffer.from(recibido);
-  const b = Buffer.from(esperado);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
 
 async function getConfig(clave: string, defaultValue: string): Promise<string> {
   const fila: any = await db.prepare('SELECT valor FROM configuraciones WHERE clave = ?').get(clave);
@@ -38,26 +27,45 @@ async function getConfig(clave: string, defaultValue: string): Promise<string> {
 // Procesa respuestas a recordatorios usando sistema de scoring por intención
 // Si no reconoce la respuesta, envía un re-prompt al paciente (una sola vez)
 export async function POST(request: NextRequest) {
-  if (!webhookAutorizado(request)) {
-    console.warn('🚫 Webhook rechazado: Authorization inválido');
-    return NextResponse.json({ success: false, error: 'No autorizado' }, { status: 401 });
-  }
-
   let idMessage = '';
   let idRegistrado = false;
 
   try {
-    const body = await request.json();
+    // Se lee el cuerpo crudo una vez para verificar la firma HMAC de OpenWA
+    const cuerpoCrudo = await request.text();
+    let body: any;
+    try {
+      body = JSON.parse(cuerpoCrudo);
+    } catch {
+      return NextResponse.json({ success: false, error: 'Cuerpo JSON inválido' }, { status: 400 });
+    }
 
     // Detectar formato del webhook
     let phone = '';
     let messageText = '';
     let quotedMessageId = '';
-    let esReaccion = false;
-    let reaccionEmoji = '';
-    
+
+    // FORMATO OPENWA (gateway propio; entregas v0.30.x)
+    if (esEntregaOpenWA(body)) {
+      const secretoWebhook = process.env.OPENWA_WEBHOOK_SECRET;
+      if (secretoWebhook && !verificarFirmaOpenWA(cuerpoCrudo, request.headers.get('x-openwa-signature'), secretoWebhook)) {
+        console.warn('🚫 Webhook rechazado: firma OpenWA inválida');
+        return NextResponse.json({ success: false, error: 'No autorizado' }, { status: 401 });
+      }
+
+      const mensaje = mensajeEntranteOpenWA(body);
+      if (!mensaje) {
+        return NextResponse.json({ success: true, message: `Evento OpenWA ignorado (${body.event})` });
+      }
+
+      phone = mensaje.telefono;
+      messageText = mensaje.texto;
+      quotedMessageId = mensaje.idCitado;
+      idMessage = mensaje.idMensaje || (typeof body.idempotencyKey === 'string' ? body.idempotencyKey : '');
+      console.log(`📩 OpenWA: evento=${body.event}, msg=${idMessage || 'N/A'}`);
+    }
     // FORMATO ULTRAMSG
-    if (body.data && body.data.from) {
+    else if (body.data && body.data.from) {
       // Ignorar mensajes enviados por nosotros mismos
       if (body.data.fromMe) {
         return NextResponse.json({ success: true, message: 'Mensaje propio ignorado' });
@@ -65,71 +73,6 @@ export async function POST(request: NextRequest) {
       phone = body.data.from.replace('@c.us', '').replace('@s.whatsapp.net', '');
       messageText = body.data.body || '';
       idMessage = body.data.id ? `ultramsg_${body.data.id}` : '';
-    } 
-    // FORMATO GREEN API
-    else if (body.typeWebhook) {
-      // Solo procesar mensajes ENTRANTES del paciente
-      const tiposAceptados = [
-        'incomingMessageReceived', 
-        'incomingButtonsResponse', 
-        'incomingCallback'
-      ];
-      
-      if (!tiposAceptados.includes(body.typeWebhook)) {
-        return NextResponse.json({ success: true, message: `Tipo ${body.typeWebhook} ignorado` });
-      }
-
-      const messageData = body.messageData;
-      const senderData = body.senderData;
-      if (!messageData || !senderData) {
-        return NextResponse.json({ success: true, message: 'Datos incompletos' });
-      }
-      
-      phone = senderData.chatId?.replace('@c.us', '') || senderData.sender?.replace('@c.us', '') || '';
-      
-      // ID único del mensaje para deduplicación en BD
-      idMessage = body.idMessage || '';
-      
-      // Log detallado para diagnóstico
-      console.log(`📩 Green API: type=${body.typeWebhook}, msgType=${messageData.typeMessage}, from=${phone}, idMsg=${idMessage}`);
-      
-      // Extraer quotedMessageId si existe (para vincular respuesta al recordatorio)
-      quotedMessageId = messageData.quotedMessage?.stanzaId || 
-                        messageData.extendedTextMessageData?.stanzaId || '';
-      
-      if (messageData.typeMessage === 'textMessage') {
-        messageText = messageData.textMessageData?.textMessage || '';
-      } else if (messageData.typeMessage === 'quotedMessage') {
-        messageText = messageData.extendedTextMessageData?.text || '';
-      } else if (messageData.typeMessage === 'buttonsResponseMessage') {
-        const buttonId = messageData.buttonsResponseMessage?.selectedButtonId || '';
-        const buttonText = messageData.buttonsResponseMessage?.selectedButtonText || '';
-        
-        if (buttonId === '1' || buttonId === 'confirmar' || buttonText.toLowerCase().includes('confirmar')) {
-          messageText = 'confirmar';
-        } else if (buttonId === '2' || buttonId === 'cancelar' || buttonText.toLowerCase().includes('cancelar')) {
-          messageText = 'cancelar';
-        } else if (buttonId === '3' || buttonId === 'reagendar' || buttonText.toLowerCase().includes('reagendar')) {
-          messageText = 'reagendar';
-        } else {
-          messageText = buttonText;
-        }
-      } else if (messageData.typeMessage === 'reactionMessage') {
-        // Mejora 7: Soporte para reacciones de WhatsApp
-        esReaccion = true;
-        reaccionEmoji = messageData.reactionMessage?.text || '';
-        // Convertir reacción a texto para el scoring
-        messageText = reaccionEmoji;
-      } else if (
-        messageData.typeMessage === 'stickerMessage' || 
-        messageData.typeMessage === 'imageMessage' ||
-        messageData.typeMessage === 'audioMessage' ||
-        messageData.typeMessage === 'videoMessage'
-      ) {
-        return NextResponse.json({ success: true, message: 'Tipo de mensaje ignorado' });
-      } else {
-        return NextResponse.json({ success: true, message: 'Tipo no soportado' });
-      }
     } else {
       return NextResponse.json({ success: true, message: 'Formato desconocido' });
     }

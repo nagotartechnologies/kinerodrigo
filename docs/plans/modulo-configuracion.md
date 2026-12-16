@@ -96,7 +96,7 @@ descripcion TEXT, created_at, updated_at
 | Clave | Tipo | Descripción |
 |---|---|---|
 | `whatsapp_activo` | boolean | Activa/desactiva envíos |
-| `whatsapp_provider` | text | Proveedor activo (ej: `green-api`) |
+| `whatsapp_provider` | text | Proveedor activo (`auto`, `openwa`, `twilio`, `meta`, `wassenger`, `ultramsg`; el valor legacy `greenapi` se normaliza a `openwa`) |
 | `whatsapp_mensaje_recordatorio` | textarea | Plantilla con variables `{paciente}`, `{fecha}`, `{hora}`, etc. |
 | `whatsapp_mensaje_confirmacion` | textarea | Respuesta auto al confirmar |
 | `whatsapp_mensaje_cancelacion` | textarea | Respuesta auto al cancelar |
@@ -107,8 +107,8 @@ descripcion TEXT, created_at, updated_at
 ## Subcomponente `ConfigWhatsApp`
 
 Es el más complejo. Gestiona:
-- Selector de proveedor (Green API u otro).
-- Campos específicos del proveedor (instance ID, token).
+- Selector de proveedor (OpenWA u otro).
+- Campos específicos del proveedor (en OpenWA: API Key, Session ID y Base URL opcional).
 - Preview y edición de las 4 plantillas de mensajes.
 - Botón de prueba de conexión (`POST /api/whatsapp/test`).
 

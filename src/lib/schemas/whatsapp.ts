@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const PROVEEDORES_WHATSAPP = ['auto', 'greenapi', 'twilio', 'meta', 'wassenger', 'ultramsg'] as const;
+export const PROVEEDORES_WHATSAPP = ['auto', 'openwa', 'twilio', 'meta', 'wassenger', 'ultramsg'] as const;
 export const ACCIONES_CRON = ['iniciar', 'detener', 'ejecutar'] as const;
 
 export const cambiarProveedorSchema = z.object({

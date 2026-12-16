@@ -1,70 +1,80 @@
-# Configuración de Recordatorios por WhatsApp
+# Configuración de Recordatorios por WhatsApp (OpenWA)
 
 ## 📱 Sistema de Recordatorios Automáticos
 
-Este sistema permite enviar recordatorios de citas por WhatsApp y procesar las respuestas de los pacientes automáticamente.
+El sistema envía recordatorios de citas por WhatsApp y procesa automáticamente las respuestas de los pacientes (confirmar, cancelar o reagendar). El proveedor activo es **OpenWA**, el gateway propio de Nagotar Tech (`https://openwa.nagotartech.com`).
 
-## 🔧 Configuración de Green API
+## 🔧 Configuración de OpenWA
 
-### 1. Crear Cuenta en Green API
+### 1. Sesión de WhatsApp
 
-1. Ve a [green-api.com](https://green-api.com)
-2. Crea una cuenta gratuita o de pago
-3. Crea una nueva instancia de WhatsApp
-4. Escanea el código QR con tu WhatsApp Business
-
-### 2. Obtener Credenciales
-
-Una vez creada la instancia, obtendrás:
-- **Instance ID**: Tu identificador de instancia (ej: `1101234567`)
-- **API Token**: Tu token de autenticación (ej: `abc123def456...`)
-
-### 3. Configurar Variables de Entorno
-
-Crea un archivo `.env.local` en la raíz del proyecto:
+Cada sesión de OpenWA corresponde a un número de WhatsApp conectado por QR. La sesión del kinesiólogo debe estar en estado `ready`.
 
 ```bash
-# Green API Configuration
-GREEN_API_INSTANCE_ID="tu-instance-id"
-GREEN_API_TOKEN="tu-api-token"
-GREEN_API_URL="https://api.green-api.com"
+curl "https://openwa.nagotartech.com/api/sessions" \
+  -H "X-API-Key: $OPENWA_API_KEY"
 ```
+
+Cada sesión devuelve su UUID (`id`), `name`, `status` y `phone`. El UUID es el `OPENWA_SESSION_ID` (no el nombre).
+
+### 2. API Key
+
+OpenWA autentica todas las rutas REST con el header `X-API-Key`. La key debe tener rol `operator` o `admin` (idealmente una key `operator` restringida a la sesión del kinesiólogo).
+
+### 3. Variables de entorno o Configuración en la app
+
+```env
+OPENWA_BASE_URL=https://openwa.nagotartech.com
+OPENWA_API_KEY=owa_k1_...
+OPENWA_SESSION_ID=uuid-de-la-sesion
+OPENWA_WEBHOOK_SECRET=secreto-opcional
+WHATSAPP_TEST_MODE=false
+```
+
+También se pueden guardar desde **Configuración → WhatsApp → Gestionar Proveedores** (se almacenan en `configuraciones` como `openwa_base_url`, `openwa_api_key`, `openwa_session_id`). La configuración guardada tiene prioridad sobre las variables de entorno.
+
+Si en producción quedó `whatsapp_provider = greenapi`, el sistema lo normaliza automáticamente a `openwa`.
 
 ### 4. Configurar Webhook
 
-Para recibir respuestas de los pacientes, configura el webhook en Green API:
+Registrar un webhook de la sesión apuntando a la app:
 
-1. Ve a tu panel de Green API
-2. Navega a **Settings** → **Webhooks**
-3. Configura la URL del webhook:
-   ```
-   https://tu-dominio.com/api/webhook/whatsapp
-   ```
-4. Activa los siguientes eventos:
-   - ✅ `incomingMessageReceived`
+```bash
+curl -X POST "https://openwa.nagotartech.com/api/sessions/$OPENWA_SESSION_ID/webhooks" \
+  -H "X-API-Key: $OPENWA_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "url": "https://rodrigoulloakine.netlify.app/api/webhook/whatsapp",
+    "events": ["message.received"]
+  }'
+```
+
+Si se define `OPENWA_WEBHOOK_SECRET`, agregar `"secret": "<mismo valor>"` al crear el webhook. OpenWA enviará el header `X-OpenWA-Signature: sha256=<hmac>` calculado sobre el cuerpo crudo; el webhook de la app lo valida. Si la variable no está definida, se aceptan las entregas sin firma.
 
 ## 📋 Uso del Sistema
 
 ### Enviar Recordatorio
 
-1. Abre el calendario de citas
-2. Click en una cita para editarla
-3. Click en el botón verde **"WhatsApp"**
-4. Confirma el envío
+1. Abre el calendario de Citas.
+2. Haz clic en una cita para editarla.
+3. Usa el botón **WhatsApp** para enviar el recordatorio individual, o **Recordatorios** para el envío masivo del día.
+4. El cron de Netlify envía los recordatorios automáticos cada 2 horas según `recordatorios_horas_antes` y `recordatorios_automaticos`.
 
 ### Mensaje Enviado al Paciente
 
-```
-🏥 RECORDATORIO DE CITA - NAGO-KINE
+La plantilla está en `configuraciones.whatsapp_mensaje_recordatorio` (editable en Configuración → WhatsApp):
 
-Hola [Nombre del Paciente],
+```
+🏥 RECORDATORIO DE CITA - {nombre_centro}
+
+Hola {paciente},
 
 Te recordamos tu cita programada:
 
-📅 Fecha: 27/11/2025
-🕐 Hora: 10:00
-⏱️ Duración: 60 minutos
-📋 Tipo: Evaluación
+📅 Fecha: {fecha}
+🕐 Hora: {hora}
+⏱️ Duración: {duracion} minutos
+📋 Tipo: {tipo}
 
 Por favor, responde con una de las siguientes opciones:
 
@@ -77,139 +87,63 @@ Por favor, responde con una de las siguientes opciones:
 
 ### Respuestas del Paciente
 
-El paciente puede responder con:
+El paciente responde por WhatsApp (texto) y `detectarIntencion()` hace scoring con palabras y chilenismos:
 
-#### ✅ Confirmar
-- Respuesta: `CONFIRMAR` o `1`
-- Acción: La cita cambia a estado "confirmada"
-- Mensaje automático: Confirmación de la cita
+| Respuesta | Acción | Mensaje automático |
+|---|---|---|
+| `CONFIRMAR` / `1` / "sí" / 👍 | Cita pasa a `confirmada` | Confirmación de la cita |
+| `CANCELAR` / `2` / "no puedo" | Cita y sesión vinculada pasan a `cancelada`; se marca `cancelacion_tardia` si faltan menos de `cancelacion_horas_minimas` h | Confirmación de cancelación |
+| `REAGENDAR` / `3` / "cambiar hora" | Cita pasa a `reagendar` (si `permitir_reagendar` está activo) | Mensaje con teléfono de contacto |
+| No reconocida | Se envía un re-prompt una sola vez por recordatorio | Pide responder 1, 2 o 3 |
 
-#### ❌ Cancelar
-- Respuesta: `CANCELAR` o `2`
-- Acción: La cita cambia a estado "cancelada"
-- Mensaje automático: Confirmación de cancelación
+Cuando el paciente cancela o pide reagendar, también se avisa al profesional por WhatsApp (`notif_whatsapp`, `notif_whatsapp_telefono` o `telefono_contacto`).
 
-#### 📅 Reagendar
-- Respuesta: `REAGENDAR` o `3`
-- Acción: Se envía mensaje con información de contacto
-- El paciente debe llamar para reagendar
+## 📡 Endpoints OpenWA usados
 
-## 🗄️ Base de Datos
+| Acción | Método y ruta | Body |
+|---|---|---|
+| Enviar texto | `POST /api/sessions/{sessionId}/messages/send-text` | `{ "chatId": "56912345678@c.us", "text": "..." }` |
+| Validar key | `POST /api/auth/validate` | Header `X-API-Key` |
+| Listar sesiones | `GET /api/sessions` | Header `X-API-Key` |
+| Health | `GET /api/health` | Público |
 
-### Tabla `recordatorios`
+La respuesta de `send-text` es `201` con `{ messageId, timestamp }`. Nota: OpenWA simula typing antes de responder (hasta ~5 s), por eso el cliente usa timeout de 15 s.
 
-```sql
-CREATE TABLE recordatorios (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  cita_id INTEGER NOT NULL,
-  mensaje_id TEXT,
-  telefono TEXT NOT NULL,
-  mensaje TEXT NOT NULL,
-  estado TEXT DEFAULT 'enviado',
-  respuesta TEXT,
-  respuesta_at TEXT,
-  enviado_at TEXT DEFAULT CURRENT_TIMESTAMP,
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-  FOREIGN KEY (cita_id) REFERENCES citas(id) ON DELETE CASCADE
-);
-```
+## 📱 Formato de teléfono
 
-## 🔍 Monitoreo
+`cleanPhoneNumber()` limpia espacios/guiones/`+`; si el número chileno viene sin código país (9 dígitos), agrega `56`. El `chatId` se arma como `<digitos>@c.us`.
 
-### Ver Recordatorios Enviados
+## 🔍 Monitoreo y diagnóstico
 
-```sql
-SELECT 
-  r.id,
-  r.telefono,
-  r.estado,
-  r.respuesta,
-  c.fecha,
-  c.hora,
-  p.nombre
-FROM recordatorios r
-INNER JOIN citas c ON r.cita_id = c.id
-INNER JOIN pacientes p ON c.paciente_id = p.id
-ORDER BY r.enviado_at DESC;
-```
-
-### Ver Respuestas Pendientes
-
-```sql
-SELECT * FROM recordatorios 
-WHERE estado = 'enviado' 
-  AND respuesta IS NULL
-ORDER BY enviado_at DESC;
-```
+- `GET /api/diagnostico`: estado de configuración OpenWA, estadísticas de recordatorios.
+- `GET /api/whatsapp/diagnostico`: configuración de proveedor, plantillas y últimos recordatorios.
+- `GET /api/webhook/diagnostico`: webhooks, recordatorios y recomendaciones.
+- `GET /api/cron/diagnostico`: estado del cron, citas próximas y recordatorios.
 
 ## 🚨 Solución de Problemas
 
-### Error: "Green API no está configurado"
-- Verifica que las variables de entorno estén correctamente configuradas
-- Reinicia el servidor de desarrollo
+### Error: "OpenWA no está configurado"
+- Verifica que `OPENWA_API_KEY` y `OPENWA_SESSION_ID` estén definidos (env o Configuración → WhatsApp → Gestionar Proveedores).
+- Si usas la UI, guarda ambas credenciales y vuelve a probar.
 
-### Error: "El paciente no tiene número de teléfono"
-- Asegúrate de que el paciente tenga un teléfono registrado
-- El formato debe ser: `+56912345678` o `912345678`
+### Error 401/403 de OpenWA
+- La API Key es inválida, fue revocada o no tiene rol `operator`/`admin`.
+- Si la key está restringida a sesiones (`allowedSessions`), confirma que el `OPENWA_SESSION_ID` esté incluido.
+
+### Error 409/503 al enviar
+- La sesión no está `ready` o el motor está reconectando. Revisa `GET /api/sessions/{sessionId}` o el panel de OpenWA.
+- Un número reportado como no registrado en WhatsApp devuelve `400` en Baileys.
 
 ### No se reciben respuestas
-- Verifica que el webhook esté correctamente configurado en Green API
-- Comprueba que la URL del webhook sea accesible públicamente
-- Revisa los logs del servidor
+- Verifica que exista un webhook activo en `GET /api/webhooks` apuntando a `https://rodrigoulloakine.netlify.app/api/webhook/whatsapp` con `events: ["message.received"]`.
+- Revisa `GET /api/webhook/whatsapp/diagnostico` y `GET /api/webhook/diagnostico`.
+- Si hay `OPENWA_WEBHOOK_SECRET`, debe coincidir exactamente con el secreto configurado en OpenWA.
 
-### Formato de Teléfono
+### El paciente no tiene número de teléfono
+- El recordatorio no se envía y el error queda visible en la cita/API. Edita el paciente y agrega su número.
 
-El sistema acepta varios formatos:
-- ✅ `+56912345678`
-- ✅ `56912345678`
-- ✅ `912345678`
-- ✅ `+56 9 1234 5678`
+## 📚 Documentación de referencia
 
-Todos se normalizan automáticamente al formato de Green API.
-
-## 📊 Estadísticas
-
-Puedes consultar estadísticas de recordatorios:
-
-```sql
--- Total de recordatorios enviados
-SELECT COUNT(*) FROM recordatorios;
-
--- Tasa de respuesta
-SELECT 
-  COUNT(*) as total,
-  SUM(CASE WHEN respuesta IS NOT NULL THEN 1 ELSE 0 END) as respondidos,
-  ROUND(SUM(CASE WHEN respuesta IS NOT NULL THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 2) as tasa_respuesta
-FROM recordatorios;
-
--- Respuestas por tipo
-SELECT 
-  respuesta,
-  COUNT(*) as cantidad
-FROM recordatorios
-WHERE respuesta IS NOT NULL
-GROUP BY respuesta;
-```
-
-## 🔐 Seguridad
-
-- ✅ Las credenciales de Green API están en variables de entorno
-- ✅ Los webhooks validan el origen de los mensajes
-- ✅ Solo se procesan mensajes de números registrados
-- ✅ Los recordatorios se asocian a citas específicas
-
-## 💡 Mejoras Futuras
-
-- [ ] Recordatorios automáticos programados (24h antes)
-- [ ] Plantillas de mensajes personalizables
-- [ ] Estadísticas en el dashboard
-- [ ] Historial de conversaciones
-- [ ] Soporte para múltiples idiomas
-- [ ] Envío masivo de recordatorios
-
-## 📞 Soporte
-
-Para problemas o consultas:
-- Email: thomas@nagotar.tech
-- Teléfono: +56 9 4888 1923
-- Documentación Green API: [docs.green-api.com](https://docs.green-api.com)
+- OpenWA: https://docs.open-wa.org
+- Repositorio: https://github.com/rmyndharis/OpenWA
+- API local del gateway: `https://openwa.nagotartech.com/api` (requiere `X-API-Key`)

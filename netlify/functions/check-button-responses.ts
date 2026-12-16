@@ -1,13 +1,13 @@
 import type { Config } from "@netlify/functions";
 
-// FUNCIÓN DESACTIVADA: El webhook /api/webhook/whatsapp ahora procesa las respuestas
-// de Ultramsg automáticamente en tiempo real. Esta función era necesaria solo para
-// Green API que requiere polling, pero Ultramsg envía las respuestas directamente al webhook.
+// FUNCIÓN DESACTIVADA: el webhook /api/webhook/whatsapp procesa en tiempo real
+// los mensajes entrantes de OpenWA. Esta función era necesaria solo cuando el
+// proveedor exigía polling de la cola de notificaciones.
 export default async (req: Request) => {
   return new Response(JSON.stringify({ 
     success: true,
     message: 'Función desactivada - El webhook procesa respuestas automáticamente',
-    info: 'Las respuestas de Ultramsg se procesan en tiempo real vía webhook'
+    info: 'Las respuestas de OpenWA se procesan en tiempo real vía webhook'
   }), {
     status: 200,
     headers: {
@@ -18,5 +18,5 @@ export default async (req: Request) => {
 
 // Desactivar el schedule comentándolo
 // export const config: Config = {
-//   schedule: "*/1 * * * *", // Desactivado - no es necesario con Ultramsg
+//   schedule: "*/1 * * * *", // Desactivado - no es necesario con webhook
 // };

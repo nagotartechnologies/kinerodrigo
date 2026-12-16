@@ -1,200 +1,163 @@
-# 🔍 DIAGNÓSTICO: Mensajes de Respuesta WhatsApp
+# 🔍 Diagnóstico: Respuestas de WhatsApp (OpenWA)
 
 ## 📋 PROBLEMA
-Los mensajes de confirmación automática no se están enviando cuando un paciente responde al recordatorio.
+
+Los mensajes de confirmación automática no se envían cuando un paciente responde al recordatorio.
+
+El proveedor actual es **OpenWA** (`https://openwa.nagotartech.com`). Las respuestas llegan por webhook a `POST /api/webhook/whatsapp`.
 
 ---
 
 ## ✅ PASOS PARA DIAGNOSTICAR
 
-### 1️⃣ Verificar Configuración de Green API
+### 1️⃣ Verificar configuración de OpenWA
 
-Ejecuta en el navegador:
+Abre en el navegador con la sesión iniciada:
+
 ```
-http://localhost:3000/api/webhook/diagnostico
+https://rodrigoulloakine.netlify.app/api/diagnostico
+https://rodrigoulloakine.netlify.app/api/whatsapp/diagnostico
+https://rodrigoulloakine.netlify.app/api/webhook/diagnostico
 ```
 
-Esto te mostrará:
-- ✅ Si Green API está configurado
-- 📊 Estadísticas de recordatorios
-- 📱 Últimos recordatorios enviados
-- ⚠️ Recomendaciones
+Deben indicar:
 
----
+- Configuración OpenWA presente (`OPENWA_API_KEY` y `OPENWA_SESSION_ID`, o claves `openwa_*` en `configuraciones`).
+- `modoTest: false` (producción).
+- Estadísticas de recordatorios y últimos envíos.
 
-### 2️⃣ Verificar Variables de Entorno
+### 2️⃣ Verificar variables/credenciales
 
-Revisa tu archivo `.env.local`:
+En `.env.local` y en Netlify:
 
 ```env
-GREEN_API_INSTANCE_ID=tu_instance_id
-GREEN_API_TOKEN=tu_token
-GREEN_API_URL=https://api.green-api.com
-GREEN_API_TEST_MODE=false
+OPENWA_BASE_URL=https://openwa.nagotartech.com
+OPENWA_API_KEY=owa_k1_...
+OPENWA_SESSION_ID=uuid-de-la-sesion
+OPENWA_WEBHOOK_SECRET=secreto-opcional
+WHATSAPP_TEST_MODE=false
 ```
 
-**IMPORTANTE:** 
-- ❌ Si `GREEN_API_TEST_MODE=true`, los mensajes NO se envían realmente
-- ✅ Debe estar en `false` para enviar mensajes reales
+También se pueden guardar en **Configuración → WhatsApp → Gestionar Proveedores** (prioridad sobre env).
 
----
+Para comprobar la sesión directamente:
 
-### 3️⃣ Configurar Webhook en Green API
-
-1. **Ir a Green API Dashboard:**
-   - https://console.green-api.com
-
-2. **Seleccionar tu instancia**
-
-3. **Ir a "Settings" → "Webhooks"**
-
-4. **Configurar URL del webhook:**
-   ```
-   https://tu-dominio.com/api/webhook/whatsapp
-   ```
-   
-   Si estás en desarrollo local, usa **ngrok** o **localtunnel**:
-   ```bash
-   # Con ngrok
-   ngrok http 3000
-   
-   # Luego usa la URL generada:
-   https://abc123.ngrok.io/api/webhook/whatsapp
-   ```
-
-5. **Activar eventos:**
-   - ✅ `incomingMessageReceived`
-   - ✅ `outgoingMessageReceived` (opcional)
-
-6. **Guardar configuración**
-
----
-
-### 4️⃣ Probar Manualmente
-
-#### A. Enviar un recordatorio de prueba:
-
-1. Ve al módulo de Citas
-2. Selecciona una cita
-3. Haz clic en "Enviar Recordatorio"
-4. Verifica que se envíe correctamente
-
-#### B. Responder desde WhatsApp:
-
-Desde el teléfono del paciente, responde con:
-- `1` o `confirmar`
-- `2` o `cancelar`
-- `3` o `reagendar`
-
-#### C. Verificar logs del servidor:
-
-Deberías ver en la consola:
+```bash
+curl "https://openwa.nagotartech.com/api/sessions" \
+  -H "X-API-Key: $OPENWA_API_KEY"
 ```
-📱 Webhook WhatsApp recibido: {...}
-🔍 Buscando recordatorio para teléfono: +56XXXXXXXXX
-✅ Recordatorio encontrado para cita #X
-✅ Cita #X CONFIRMADA
-📤 Enviando mensaje de respuesta a +56XXXXXXXXX
-📝 Mensaje: ✅ *CITA CONFIRMADA*...
-✅ Mensaje de respuesta enviado exitosamente
+
+La sesión debe aparecer con `"status": "ready"` y su `id` debe coincidir con `OPENWA_SESSION_ID`.
+
+### 3️⃣ Verificar el webhook en OpenWA
+
+```bash
+curl "https://openwa.nagotartech.com/api/webhooks" \
+  -H "X-API-Key: $OPENWA_API_KEY"
+```
+
+Debe existir un webhook activo para la sesión del kinesiólogo con:
+
+- `url`: `https://rodrigoulloakine.netlify.app/api/webhook/whatsapp`
+- `events`: incluye `message.received`
+
+### 4️⃣ Probar manualmente
+
+Para probar la lógica de respuesta con una cita existente (solo requiere sesión en la app):
+
+```
+GET /api/webhook/test?citaId=3&accion=confirmar
+```
+
+Esto cambia el estado de la cita directamente; no simula la firma del webhook.
+
+Para simular una entrega de OpenWA sin enviar WhatsApp real, puedes hacer un POST a `/api/webhook/whatsapp` con el formato de entrega:
+
+```json
+{
+  "event": "message.received",
+  "timestamp": "2026-02-02T10:00:00.000Z",
+  "sessionId": "uuid-de-la-sesion",
+  "idempotencyKey": "msg_uuid_3EB0ABC123_webhookId",
+  "deliveryId": "dlv_1234",
+  "data": {
+    "id": "true_56912345678@c.us_3EB0ABC123",
+    "from": "56912345678@c.us",
+    "body": "confirmar",
+    "type": "text",
+    "fromMe": false
+  }
+}
+```
+
+Si `OPENWA_WEBHOOK_SECRET` está definido, debes enviar el header `X-OpenWA-Signature: sha256=<hmac-sha256 del body crudo>`. Sin el secreto configurado, el POST se acepta sin firma.
+
+### 5️⃣ Ver logs del servidor
+
+Con el servidor corriendo (`pnpm run dev`), al llegar una respuesta deberías ver logs como:
+
+```
+📩 OpenWA: evento=message.received, msg=true_569...@c.us_...
+📱 De 569...: "confirmar"
+✅ Recordatorio #... para cita #...
+🧠 Intención: CONFIRMAR (...)
+✅ Cita #... CONFIRMADA
 ```
 
 ---
 
 ## 🐛 PROBLEMAS COMUNES
 
-### ❌ Problema 1: "No hay recordatorio pendiente"
-
-**Causa:** El número de teléfono no coincide
-
+### ❌ "No hay recordatorio pendiente"
+**Causa:** el teléfono del paciente no coincide con el `telefono` guardado en el recordatorio, o el recordatorio ya tiene respuesta/no está en `estado = 'enviado'`, o tiene más de 48 h.
 **Solución:**
-1. Verifica que el número en la base de datos sea correcto
-2. El sistema busca por los últimos 8 dígitos
-3. Revisa los logs para ver qué número está llegando
+1. Confirma el número real del paciente en la ficha.
+2. El sistema busca por los últimos 8 dígitos del teléfono.
+3. Si el paciente respondió citando el mensaje, `data.quotedMessage.id` debe coincidir con `recordatorios.mensaje_id`.
 
----
+### ❌ "Webhook rechazado: firma OpenWA inválida"
+**Causa:** `OPENWA_WEBHOOK_SECRET` no coincide con el secreto del webhook en OpenWA.
+**Solución:** usa el mismo valor en ambos lados; recuerda que la firma se calcula sobre el body crudo exacto.
 
-### ❌ Problema 2: "Webhook no llega"
+### ❌ "Evento OpenWA ignorado"
+**Causa:** el POST llegó con un evento distinto de `message.received`, o el mensaje es propio (`fromMe`), está revocado/enmascarado, o no tiene texto.
+**Solución:** revisa `events` del webhook en OpenWA.
 
-**Causa:** Webhook no configurado o URL incorrecta
+### ❌ "OpenWA no está configurado"
+**Causa:** faltan `OPENWA_API_KEY` o `OPENWA_SESSION_ID` y no hay valores en `configuraciones`.
+**Solución:** guarda las credenciales en Configuración → WhatsApp o en las variables de entorno.
 
-**Solución:**
-1. Verifica la URL del webhook en Green API
-2. Si estás en local, usa ngrok
-3. Verifica que el servidor esté corriendo
-4. Prueba la URL manualmente: `GET https://tu-url/api/webhook/whatsapp`
-
----
-
-### ❌ Problema 3: "Mensaje no se envía"
-
-**Causa:** Credenciales incorrectas o modo de prueba activo
-
-**Solución:**
-1. Verifica `GREEN_API_INSTANCE_ID` y `GREEN_API_TOKEN`
-2. Asegúrate que `GREEN_API_TEST_MODE=false`
-3. Verifica que la instancia de Green API esté activa
-4. Revisa los logs para ver errores específicos
-
----
-
-### ❌ Problema 4: "Error al enviar mensaje"
-
-**Causa:** Número de teléfono inválido o instancia sin saldo
-
-**Solución:**
-1. Verifica que el número tenga el formato correcto: `+56912345678`
-2. Verifica que la instancia de Green API tenga saldo
-3. Verifica que el número esté registrado en WhatsApp
+### ❌ Mensaje de respuesta no se envía
+**Causa:** la sesión no está `ready` o la API key no tiene permisos.
+**Solución:** revisa `GET /api/sessions/{sessionId}` y el rol de la key (`operator` mínimo). Los errores de envío quedan en `recordatorios.error_respuesta` y se pueden reintentar con `GET /api/webhook/whatsapp/enviar-respuesta`.
 
 ---
 
 ## 🧪 MODO DE PRUEBA
 
-Si quieres probar sin enviar mensajes reales:
-
 ```env
-GREEN_API_TEST_MODE=true
+WHATSAPP_TEST_MODE=true
 ```
 
-Los mensajes se mostrarán en los logs pero NO se enviarán.
+Con el modo activo, el sistema usa `TestProvider`: los mensajes se muestran en logs y NO se envían realmente. En producción debe estar en `false`.
 
 ---
 
 ## 📞 SOPORTE
 
-Si el problema persiste:
-
-1. **Ejecuta el diagnóstico:**
-   ```
-   http://localhost:3000/api/webhook/diagnostico
-   ```
-
-2. **Revisa los logs del servidor** cuando un paciente responde
-
-3. **Verifica en Green API Dashboard:**
-   - Estado de la instancia
-   - Historial de mensajes
-   - Configuración del webhook
-
-4. **Contacta al desarrollador:**
-   - Thomas Landeros
-   - +56 9 4888 1923
-   - Nagotar Tech SPA
+1. Revisa los diagnósticos anteriores.
+2. Revisa los logs del servidor al recibir la respuesta.
+3. Verifica el webhook en el panel de OpenWA.
+4. Contacta al desarrollador: Thomas Landeros — Nagotar Tech SPA.
 
 ---
 
 ## ✅ CHECKLIST RÁPIDO
 
-- [ ] Variables de entorno configuradas
-- [ ] `GREEN_API_TEST_MODE=false`
-- [ ] Webhook configurado en Green API
-- [ ] Instancia de Green API activa
-- [ ] Servidor corriendo
-- [ ] Recordatorio enviado correctamente
-- [ ] Número de teléfono correcto en BD
-- [ ] Logs del servidor sin errores
-
----
-
-**Última actualización:** Diciembre 2024
+- [ ] `OPENWA_BASE_URL`, `OPENWA_API_KEY`, `OPENWA_SESSION_ID` configurados
+- [ ] Sesión en estado `ready`
+- [ ] `WHATSAPP_TEST_MODE=false` en producción
+- [ ] Webhook activo con `message.received` apuntando a `/api/webhook/whatsapp`
+- [ ] `OPENWA_WEBHOOK_SECRET` coincide si está configurado
+- [ ] Paciente con teléfono registrado
+- [ ] Recordatorio enviado en las últimas 48 h y sin respuesta previa
