@@ -42,6 +42,10 @@ async function getConfigValue(clave: string, defaultValue: any = ''): Promise<an
   }
 }
 
+// Envíos simultáneos máximos por ola: cada send-text de OpenWA tarda ~5-6 s y
+// las funciones de Netlify cortan alrededor de 26 s.
+const MAX_ENVIOS_SIMULTANEOS = 2;
+
 /**
  * Enviar recordatorios automáticos para citas próximas.
  * Retorna un resumen con la cantidad de enviados y errores.
@@ -110,40 +114,40 @@ export async function enviarRecordatoriosAutomaticos(): Promise<{ enviados: numb
 
     console.log(`📨 Encontradas ${citas.length} cita(s) para enviar recordatorio`);
 
-    for (const cita of citas) {
-      try {
-        const mensaje = await formatearMensajeRecordatorio({
-          paciente: cita.paciente_nombre,
-          fecha: cita.fecha,
-          hora: cita.hora,
-          tipo: cita.tipo,
-          duracion: cita.duracion
-        });
+    // Olas de pocos envíos en paralelo para aprovechar el límite de tiempo de Netlify
+    for (let i = 0; i < citas.length; i += MAX_ENVIOS_SIMULTANEOS) {
+      const tanda = citas.slice(i, i + MAX_ENVIOS_SIMULTANEOS);
+      await Promise.all(tanda.map(async (cita) => {
+        try {
+          const mensaje = await formatearMensajeRecordatorio({
+            paciente: cita.paciente_nombre,
+            fecha: cita.fecha,
+            hora: cita.hora,
+            tipo: cita.tipo,
+            duracion: cita.duracion
+          });
 
-        // Enviar mensaje de texto plano (sin botones interactivos)
-        const envioResultado = await sendWhatsAppMessage({
-          phone: cita.paciente_telefono,
-          message: mensaje
-        });
+          // Enviar mensaje de texto plano (sin botones interactivos)
+          const envioResultado = await sendWhatsAppMessage({
+            phone: cita.paciente_telefono,
+            message: mensaje
+          });
 
-        await db.prepare(`
-          INSERT INTO recordatorios (cita_id, mensaje_id, telefono, mensaje, estado, enviado_at)
-          VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-        `).run(cita.id, envioResultado.idMessage || null, cita.paciente_telefono, mensaje, 'enviado');
+          await db.prepare(`
+            INSERT INTO recordatorios (cita_id, mensaje_id, telefono, mensaje, estado, enviado_at)
+            VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+          `).run(cita.id, envioResultado.idMessage || null, cita.paciente_telefono, mensaje, 'enviado');
 
-        resultado.enviados++;
-        resultado.detalles.push({ citaId: cita.id, paciente: cita.paciente_nombre, estado: 'enviado' });
-        console.log(`✅ Recordatorio enviado para cita #${cita.id} - ${cita.paciente_nombre}`);
-
-        // Esperar 2s entre mensajes para no saturar la API
-        await new Promise(resolve => setTimeout(resolve, 2000));
-
-      } catch (error: any) {
-        resultado.errores++;
-        resultado.detalles.push({ citaId: cita.id, paciente: cita.paciente_nombre, estado: 'error', error: error.message });
-        console.error(`❌ Error recordatorio cita #${cita.id}:`, error.message);
-        await registrarErrorEnvio(cita.id, cita.paciente_telefono, error.message);
-      }
+          resultado.enviados++;
+          resultado.detalles.push({ citaId: cita.id, paciente: cita.paciente_nombre, estado: 'enviado' });
+          console.log(`✅ Recordatorio enviado para cita #${cita.id} - ${cita.paciente_nombre}`);
+        } catch (error: any) {
+          resultado.errores++;
+          resultado.detalles.push({ citaId: cita.id, paciente: cita.paciente_nombre, estado: 'error', error: error.message });
+          console.error(`❌ Error recordatorio cita #${cita.id}:`, error.message);
+          await registrarErrorEnvio(cita.id, cita.paciente_telefono, error.message);
+        }
+      }));
     }
 
     console.log(`📊 Resumen: ${resultado.enviados} enviados, ${resultado.errores} errores`);

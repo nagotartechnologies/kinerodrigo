@@ -162,6 +162,7 @@ const { changes, lastInsertRowid } = await db.prepare('INSERT ...').run(...param
 
 1. El recordatorio sale de forma automática, manual (`/api/citas/[id]/recordatorio`) o masiva (`/api/citas/recordatorios-masivos`).
    - Automático: Netlify cron cada 2 h → `enviarRecordatoriosAutomaticos()`. Toma las citas cuyo `fecha || ' ' || hora` cae entre ahora y ahora + `recordatorios_horas_antes`, **en hora de Chile** (`src/lib/horaChile.ts`).
+   - Por tandas para no superar el timeout de Netlify (~26 s): OpenWA tarda ~5-6 s por `send-text` (simula "escribiendo"). `recordatorios-masivos` acepta máximo **2 `citaIds` por petición** (`MAX_CITAS_RECORDATORIO_MASIVO_POR_ENVIO`) y `CitasModule` los envía en tandas secuenciales de 2 mostrando progreso; `enviarRecordatoriosAutomaticos()` envía en olas de 2 simultáneos.
 2. Se guarda en `recordatorios`. La plantilla está en `configuraciones.whatsapp_mensaje_recordatorio`, con placeholders `{paciente} {fecha} {hora} ...`.
    - `recordatorios.estado` puede ser `enviado`, `error` (fallo de envío, con `error_envio`; se reintenta) u `obsoleto` (la cita se movió de día u hora). Solo `enviado` evita que se reenvíe.
    - Al mover una cita (PUT `/api/citas/[id]`), sus recordatorios pasan a `obsoleto` y, si estaba `confirmada` o en `reagendar`, la cita vuelve a `pendiente`.

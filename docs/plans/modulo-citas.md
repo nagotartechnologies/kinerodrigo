@@ -85,7 +85,9 @@ Compatible con Turso/SQLite (no usa `time()` con modificadores dinámicos).
 `POST /api/citas/recurrentes` recibe `diasSemana[]`, `cantidadSemanas`, `horaInicio`, `duracion`, `tipo`. Genera N citas en batch.
 
 ### Recordatorios masivos
-`POST /api/citas/recordatorios-masivos` busca todas las citas del día con estado `pendiente` y sin recordatorio enviado, llama a la API de WhatsApp por cada una, y devuelve un resumen `{ enviados, errores, omitidos }`.
+`POST /api/citas/recordatorios-masivos` acepta `citaIds` (**máximo 2 por petición**; el frontend de Citas las envía en tandas secuenciales de 2 mostrando progreso) o `fecha` (procesa hasta 2 citas de ese día). Busca citas activas con teléfono y sin recordatorio `enviado` (idempotente ante reintentos), llama a la API de WhatsApp por cada una con pausa de 2 s, y devuelve `{ enviados, errores, total, detalles }`.
+
+El límite por tanda existe porque OpenWA tarda ~5-6 s por envío (simulación de "escribiendo") y las funciones de Netlify cortan alrededor de 26 s. Los recordatorios automáticos (`src/lib/cron.ts`) envían en olas de 2 simultáneos por la misma razón.
 
 ### Badge de estado recordatorio
 El `GET /api/citas` retorna por cada cita el estado del recordatorio más reciente mediante LEFT JOIN:

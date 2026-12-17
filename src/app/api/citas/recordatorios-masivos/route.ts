@@ -2,9 +2,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import db from '@/lib/db';
 import { verifyAuth } from '@/lib/auth';
 import { validarBody } from '@/lib/validacion';
-import { recordatoriosMasivosSchema } from '@/lib/schemas/whatsapp';
+import {
+  recordatoriosMasivosSchema,
+  MAX_CITAS_RECORDATORIO_MASIVO_POR_ENVIO,
+} from '@/lib/schemas/whatsapp';
 import { sendWhatsAppMessage, formatearMensajeRecordatorio } from '@/lib/whatsapp';
 import { registrarErrorEnvio } from '@/lib/cron';
+
+const PAUSA_ENTRE_ENVIOS_MS = 2000;
 
 // POST - Enviar recordatorios masivos para citas de una fecha específica
 export async function POST(request: NextRequest) {
@@ -36,8 +41,12 @@ export async function POST(request: NextRequest) {
           AND p.activo = 1
           AND p.telefono IS NOT NULL
           AND p.telefono != ''
-        ORDER BY c.hora ASC
-      `).all(...citaIds);
+          AND NOT EXISTS (
+            SELECT 1 FROM recordatorios r WHERE r.cita_id = c.id AND r.estado = 'enviado'
+          )
+        ORDER BY c.fecha ASC, c.hora ASC
+        LIMIT ?
+      `).all(...citaIds, MAX_CITAS_RECORDATORIO_MASIVO_POR_ENVIO);
     } else {
       // Enviar a todas las citas de la fecha sin recordatorio
       citas = await db.prepare(`
@@ -56,7 +65,8 @@ export async function POST(request: NextRequest) {
             SELECT 1 FROM recordatorios r WHERE r.cita_id = c.id AND r.estado = 'enviado'
           )
         ORDER BY c.hora ASC
-      `).all(fecha);
+        LIMIT ?
+      `).all(fecha, MAX_CITAS_RECORDATORIO_MASIVO_POR_ENVIO);
     }
 
     if (citas.length === 0) {
@@ -74,7 +84,7 @@ export async function POST(request: NextRequest) {
     let enviados = 0;
     let errores = 0;
 
-    for (const cita of citas) {
+    for (const [indice, cita] of citas.entries()) {
       try {
         const mensaje = await formatearMensajeRecordatorio({
           paciente: cita.paciente_nombre,
@@ -104,9 +114,9 @@ export async function POST(request: NextRequest) {
           estado: 'enviado'
         });
 
-        // Esperar 2s entre mensajes
-        if (citas.indexOf(cita) < citas.length - 1) {
-          await new Promise(resolve => setTimeout(resolve, 2000));
+        // Pausa entre los 2 envíos de la tanda (la simulación de "escribiendo" de OpenWA ya aporta espera)
+        if (indice < citas.length - 1) {
+          await new Promise(resolve => setTimeout(resolve, PAUSA_ENTRE_ENVIOS_MS));
         }
 
       } catch (error: any) {

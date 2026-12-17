@@ -13,6 +13,16 @@ import { useConfirm } from '@/components/ConfirmDialog';
 import { TIPOS_SESION } from '@/lib/tiposSesion';
 import { propsActivable } from '../utils/accesible';
 
+// Debe coincidir con MAX_CITAS_RECORDATORIO_MASIVO_POR_ENVIO del esquema:
+// cada tanda es una petición que debe terminar antes del timeout de Netlify.
+const TAMANO_TANDA_RECORDATORIOS = 2;
+
+function enTandas<T>(items: T[], tamano: number): T[][] {
+  const tandas: T[][] = [];
+  for (let i = 0; i < items.length; i += tamano) tandas.push(items.slice(i, i + tamano));
+  return tandas;
+}
+
 
 // Módulo Citas
 export default function CitasModule() {
@@ -59,6 +69,7 @@ export default function CitasModule() {
   
   // Estados para envío masivo de recordatorios
   const [enviandoMasivo, setEnviandoMasivo] = useState(false);
+  const [progresoMasivo, setProgresoMasivo] = useState<{ hechos: number; total: number } | null>(null);
   const [resultadoMasivo, setResultadoMasivo] = useState<any>(null);
 
   // Respuestas de pacientes por WhatsApp (cancelaciones y pedidos de reagendar) sin revisar.
@@ -609,40 +620,57 @@ export default function CitasModule() {
     }
   };
 
-  // Envío masivo de recordatorios
+  // Envío masivo de recordatorios en tandas secuenciales para no cortar por timeout
   const handleEnvioMasivo = async () => {
-    if (citasSinRecordatorio.length === 0) {
+    const ids = citasSinRecordatorio.map(c => c.id as number);
+    if (ids.length === 0) {
       mostrarMensaje('Todas las citas ya tienen recordatorio enviado', true);
       return;
     }
 
-    if (!(await confirmar(`¿Enviar recordatorio por WhatsApp a ${citasSinRecordatorio.length} paciente(s)?`, { titulo: "Enviar recordatorios", textoConfirmar: "Enviar" }))) return;
+    if (!(await confirmar(`¿Enviar recordatorio por WhatsApp a ${ids.length} paciente(s)?`, { titulo: "Enviar recordatorios", textoConfirmar: "Enviar" }))) return;
 
+    const resumen = { enviados: 0, errores: 0, total: ids.length, detalles: [] as any[] };
+    let procesadas = 0;
     try {
       setEnviandoMasivo(true);
-      const response = await fetch('/api/citas/recordatorios-masivos', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          citaIds: citasSinRecordatorio.map(c => c.id)
-        })
-      });
+      setResultadoMasivo(null);
+      setProgresoMasivo({ hechos: 0, total: ids.length });
 
-      const data = await response.json();
+      // Secuencial: cada petición procesa máximo 2 citas y debe terminar antes del timeout
+      for (const tanda of enTandas(ids, TAMANO_TANDA_RECORDATORIOS)) {
+        const response = await fetch('/api/citas/recordatorios-masivos', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ citaIds: tanda })
+        });
 
-      if (data.success) {
-        setResultadoMasivo(data);
-        mostrarMensaje(`${data.enviados} recordatorio(s) enviado(s)${data.errores > 0 ? `, ${data.errores} error(es)` : ''}`);
-        await cargarCitas(false);
-        setTimeout(() => setResultadoMasivo(null), 10000);
-      } else {
-        mostrarMensaje(data.error || 'Error al enviar recordatorios', true);
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.success) {
+          throw new Error(data.error || 'Error al enviar recordatorios');
+        }
+
+        resumen.enviados += Number(data.enviados || 0);
+        resumen.errores += Number(data.errores || 0);
+        if (Array.isArray(data.detalles)) resumen.detalles.push(...data.detalles);
+
+        procesadas += tanda.length;
+        setProgresoMasivo({ hechos: procesadas, total: ids.length });
       }
+
+      setResultadoMasivo(resumen);
+      mostrarMensaje(`${resumen.enviados} recordatorio(s) enviado(s)${resumen.errores > 0 ? `, ${resumen.errores} error(es)` : ''}`);
+      setTimeout(() => setResultadoMasivo(null), 10000);
     } catch (error) {
       console.error('Error:', error);
-      mostrarMensaje('Error al enviar recordatorios masivos', true);
+      const detalle = error instanceof Error && error.message !== 'Failed to fetch'
+        ? error.message
+        : 'Error al enviar recordatorios masivos';
+      mostrarMensaje(detalle, true);
     } finally {
+      await cargarCitas(false);
       setEnviandoMasivo(false);
+      setProgresoMasivo(null);
     }
   };
 
@@ -849,7 +877,7 @@ export default function CitasModule() {
   const iconoRefrescar = <IconoRefrescar />;
 
   const textoRecordatorios = enviandoMasivo
-    ? 'Enviando...'
+    ? (progresoMasivo ? `Enviando ${progresoMasivo.hechos}/${progresoMasivo.total}...` : 'Enviando...')
     : `Recordatorios${citasSinRecordatorio.length > 0 ? ` (${citasSinRecordatorio.length})` : ''}`;
 
   const renderAgendaCard = (cita: any) => (
