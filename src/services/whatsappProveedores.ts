@@ -6,7 +6,12 @@ const CATEGORIA = 'whatsapp';
 
 // Campo del formulario -> clave en configuraciones, por proveedor
 const MAPA_CREDENCIALES: Record<string, Record<string, string>> = {
-  openwa: { apiKey: 'openwa_api_key', sessionId: 'openwa_session_id', baseUrl: 'openwa_base_url' },
+  greenapi: {
+    instanceId: 'greenapi_instance_id',
+    apiToken: 'greenapi_token',
+    apiUrl: 'greenapi_api_url',
+    mediaUrl: 'greenapi_media_url',
+  },
   twilio: { accountSid: 'twilio_account_sid', authToken: 'twilio_auth_token', whatsappNumber: 'twilio_whatsapp_number' },
   meta: { phoneNumberId: 'meta_phone_number_id', accessToken: 'meta_access_token' },
   wassenger: { apiKey: 'wassenger_api_key', deviceId: 'wassenger_device_id' },
@@ -19,12 +24,11 @@ const UPSERT = `
 
 export async function proveedorActivo(): Promise<string> {
   const fila = await db.prepare('SELECT valor FROM configuraciones WHERE clave = ?').get(CLAVE_PROVEEDOR);
-  const valor = fila?.valor ? String(fila.valor) : PROVEEDOR_POR_DEFECTO;
-  return valor === 'greenapi' ? 'openwa' : valor;
+  return fila?.valor ? String(fila.valor) : PROVEEDOR_POR_DEFECTO;
 }
 
 export async function cambiarProveedor(provider: string): Promise<void> {
-  await db.prepare(UPSERT).run(CLAVE_PROVEEDOR, provider, 'Proveedor de WhatsApp activo (auto, openwa, twilio, meta, wassenger, ultramsg)', CATEGORIA);
+  await db.prepare(UPSERT).run(CLAVE_PROVEEDOR, provider, 'Proveedor de WhatsApp activo (auto, greenapi, twilio, meta)', CATEGORIA);
 }
 
 // Solo se guardan los campos conocidos del proveedor, en una sola escritura atómica

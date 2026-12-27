@@ -99,7 +99,7 @@ export default function WhatsAppProvidersModal({ isOpen, onClose, onMessage }: W
                 <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
                   {[
                     { key: 'auto', name: 'Automático', desc: 'Usa el primer proveedor configurado' },
-                    { key: 'openwa', name: 'OpenWA', desc: 'Gateway propio de Nagotar Tech' },
+                    { key: 'greenapi', name: 'Green API', desc: 'Tu proveedor actual' },
                     { key: 'twilio', name: 'Twilio', desc: 'Oficial, pago por uso' },
                     { key: 'meta', name: 'Meta Cloud API', desc: 'Oficial, gratis hasta 1000/mes' },
                     { key: 'wassenger', name: 'Wassenger', desc: 'Simple, $19/mes, 1000 mensajes' },
@@ -176,60 +176,69 @@ export default function WhatsAppProvidersModal({ isOpen, onClose, onMessage }: W
                 </div>
               </div>
 
-              {/* Configuración de OpenWA */}
+              {/* Configuración de Green API */}
               <div style={{ marginBottom: '2rem', padding: '1.5rem', background: '#1a1a1a', borderRadius: '8px' }}>
-                <h4 style={{ marginBottom: '1rem', color: '#10b981' }}>OpenWA</h4>
-                <p style={{ fontSize: '0.85rem', color: '#888', marginBottom: '1rem' }}>
-                  Gateway OpenWA de Nagotar Tech. Usa la API Key y el ID de la sesión de WhatsApp del kinesiólogo.
-                </p>
+                <h4 style={{ marginBottom: '1rem', color: '#10b981' }}>Green API</h4>
                 <div style={{ display: 'grid', gap: '1rem' }}>
                   <div>
-                    <label style={{ display: 'block', marginBottom: '0.5rem', fontSize: '0.9rem' }}>API Key</label>
-                    <input
-                      type="password"
-                      autoComplete="off"
-                      placeholder="owa_k1_..."
-                      value={credencialesProveedor.openwa?.apiKey || ''}
-                      onChange={(e) => setCredencialesProveedor({
-                        ...credencialesProveedor,
-                        openwa: { ...credencialesProveedor.openwa, apiKey: e.target.value }
-                      })}
-                      style={{ width: '100%', padding: '0.75rem', background: '#2a2a2a', border: '1px solid #333', borderRadius: '4px', color: '#fff' }}
-                    />
-                  </div>
-                  <div>
-                    <label style={{ display: 'block', marginBottom: '0.5rem', fontSize: '0.9rem' }}>Session ID</label>
+                    <label style={{ display: 'block', marginBottom: '0.5rem', fontSize: '0.9rem' }}>Instance ID</label>
                     <input
                       type="text"
-                      autoComplete="off"
-                      placeholder="UUID de la sesión de OpenWA"
-                      value={credencialesProveedor.openwa?.sessionId || ''}
+                      placeholder="ej: 1101234567"
+                      value={credencialesProveedor.greenapi?.instanceId || ''}
                       onChange={(e) => setCredencialesProveedor({
                         ...credencialesProveedor,
-                        openwa: { ...credencialesProveedor.openwa, sessionId: e.target.value }
+                        greenapi: { ...credencialesProveedor.greenapi, instanceId: e.target.value }
                       })}
                       style={{ width: '100%', padding: '0.75rem', background: '#2a2a2a', border: '1px solid #333', borderRadius: '4px', color: '#fff' }}
                     />
                   </div>
                   <div>
-                    <label style={{ display: 'block', marginBottom: '0.5rem', fontSize: '0.9rem' }}>Base URL (opcional)</label>
+                    <label style={{ display: 'block', marginBottom: '0.5rem', fontSize: '0.9rem' }}>API Token</label>
+                    <input
+                      type="password"
+                      placeholder="Tu API Token"
+                      value={credencialesProveedor.greenapi?.apiToken || ''}
+                      onChange={(e) => setCredencialesProveedor({
+                        ...credencialesProveedor,
+                        greenapi: { ...credencialesProveedor.greenapi, apiToken: e.target.value }
+                      })}
+                      style={{ width: '100%', padding: '0.75rem', background: '#2a2a2a', border: '1px solid #333', borderRadius: '4px', color: '#fff' }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', marginBottom: '0.5rem', fontSize: '0.9rem' }}>API URL (opcional)</label>
                     <input
                       type="url"
                       autoComplete="off"
-                      placeholder="https://openwa.nagotartech.com"
-                      value={credencialesProveedor.openwa?.baseUrl || ''}
+                      placeholder="https://7105.api.green-api.com"
+                      value={credencialesProveedor.greenapi?.apiUrl || ''}
                       onChange={(e) => setCredencialesProveedor({
                         ...credencialesProveedor,
-                        openwa: { ...credencialesProveedor.openwa, baseUrl: e.target.value }
+                        greenapi: { ...credencialesProveedor.greenapi, apiUrl: e.target.value }
+                      })}
+                      style={{ width: '100%', padding: '0.75rem', background: '#2a2a2a', border: '1px solid #333', borderRadius: '4px', color: '#fff' }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', marginBottom: '0.5rem', fontSize: '0.9rem' }}>Media URL (opcional)</label>
+                    <input
+                      type="url"
+                      autoComplete="off"
+                      placeholder="https://7105.media.green-api.com"
+                      value={credencialesProveedor.greenapi?.mediaUrl || ''}
+                      onChange={(e) => setCredencialesProveedor({
+                        ...credencialesProveedor,
+                        greenapi: { ...credencialesProveedor.greenapi, mediaUrl: e.target.value }
                       })}
                       style={{ width: '100%', padding: '0.75rem', background: '#2a2a2a', border: '1px solid #333', borderRadius: '4px', color: '#fff' }}
                     />
                   </div>
                   <button 
-                    onClick={() => handleGuardarCredenciales('openwa')}
+                    onClick={() => handleGuardarCredenciales('greenapi')}
                     className="btn-primary"
                   >
-                    Guardar Credenciales OpenWA
+                    Guardar Credenciales Green API
                   </button>
                 </div>
               </div>

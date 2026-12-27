@@ -19,10 +19,8 @@ export async function GET(request: NextRequest) {
         'recordatorios_automaticos',
         'whatsapp_activo',
         'recordatorios_horas_antes',
-        'openwa_api_key',
-        'openwa_session_id',
-        'openwa_base_url',
-        'whatsapp_provider'
+        'whatsapp_instance_id',
+        'whatsapp_api_token'
       )
     `).all();
 
@@ -108,8 +106,8 @@ export async function GET(request: NextRequest) {
       problemas.push('❌ WhatsApp está DESACTIVADO en configuración');
     }
     
-    if (!configuraciones.openwa_api_key || !configuraciones.openwa_session_id) {
-      problemas.push('❌ Faltan credenciales de OpenWA (API Key o Session ID)');
+    if (!configuraciones.greenapi_instance_id || !configuraciones.greenapi_token) {
+      problemas.push('❌ Faltan credenciales de Green API (Instance ID o API Token)');
     }
     
     if (citasProximas.length === 0) {

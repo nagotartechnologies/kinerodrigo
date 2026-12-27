@@ -2,14 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import db from '@/lib/db';
 import { verifyAuth } from '@/lib/auth';
 import { validarBody } from '@/lib/validacion';
-import {
-  recordatoriosMasivosSchema,
-  MAX_CITAS_RECORDATORIO_MASIVO_POR_ENVIO,
-} from '@/lib/schemas/whatsapp';
+import { recordatoriosMasivosSchema } from '@/lib/schemas/whatsapp';
 import { sendWhatsAppMessage, formatearMensajeRecordatorio } from '@/lib/whatsapp';
 import { registrarErrorEnvio } from '@/lib/cron';
 
-const PAUSA_ENTRE_ENVIOS_MS = 2000;
+// Olas de envíos simultáneos para mandar todas las citas rápido sin superar
+// el timeout de las funciones de Netlify (~26 s).
+const MAX_ENVIOS_SIMULTANEOS = 5;
 
 // POST - Enviar recordatorios masivos para citas de una fecha específica
 export async function POST(request: NextRequest) {
@@ -45,8 +44,7 @@ export async function POST(request: NextRequest) {
             SELECT 1 FROM recordatorios r WHERE r.cita_id = c.id AND r.estado = 'enviado'
           )
         ORDER BY c.fecha ASC, c.hora ASC
-        LIMIT ?
-      `).all(...citaIds, MAX_CITAS_RECORDATORIO_MASIVO_POR_ENVIO);
+      `).all(...citaIds);
     } else {
       // Enviar a todas las citas de la fecha sin recordatorio
       citas = await db.prepare(`
@@ -65,8 +63,7 @@ export async function POST(request: NextRequest) {
             SELECT 1 FROM recordatorios r WHERE r.cita_id = c.id AND r.estado = 'enviado'
           )
         ORDER BY c.hora ASC
-        LIMIT ?
-      `).all(fecha, MAX_CITAS_RECORDATORIO_MASIVO_POR_ENVIO);
+      `).all(fecha);
     }
 
     if (citas.length === 0) {
@@ -84,52 +81,49 @@ export async function POST(request: NextRequest) {
     let enviados = 0;
     let errores = 0;
 
-    for (const [indice, cita] of citas.entries()) {
-      try {
-        const mensaje = await formatearMensajeRecordatorio({
-          paciente: cita.paciente_nombre,
-          fecha: cita.fecha,
-          hora: cita.hora,
-          tipo: cita.tipo,
-          duracion: cita.duracion
-        });
+    for (let i = 0; i < citas.length; i += MAX_ENVIOS_SIMULTANEOS) {
+      const tanda = citas.slice(i, i + MAX_ENVIOS_SIMULTANEOS);
+      await Promise.all(tanda.map(async (cita) => {
+        try {
+          const mensaje = await formatearMensajeRecordatorio({
+            paciente: cita.paciente_nombre,
+            fecha: cita.fecha,
+            hora: cita.hora,
+            tipo: cita.tipo,
+            duracion: cita.duracion
+          });
 
-        // Enviar mensaje de texto plano (sin botones interactivos)
-        const resultado = await sendWhatsAppMessage({
-          phone: cita.paciente_telefono,
-          message: mensaje
-        });
+          // Enviar mensaje de texto plano (sin botones interactivos)
+          const resultado = await sendWhatsAppMessage({
+            phone: cita.paciente_telefono,
+            message: mensaje
+          });
 
-        // Registrar en BD
-        await db.prepare(`
-          INSERT INTO recordatorios (cita_id, mensaje_id, telefono, mensaje, estado, enviado_at)
-          VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-        `).run(cita.id, resultado.idMessage || null, cita.paciente_telefono, mensaje, 'enviado');
+          // Registrar en BD
+          await db.prepare(`
+            INSERT INTO recordatorios (cita_id, mensaje_id, telefono, mensaje, estado, enviado_at)
+            VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+          `).run(cita.id, resultado.idMessage || null, cita.paciente_telefono, mensaje, 'enviado');
 
-        enviados++;
-        detalles.push({
-          citaId: cita.id,
-          paciente: cita.paciente_nombre,
-          hora: cita.hora,
-          estado: 'enviado'
-        });
-
-        // Pausa entre los 2 envíos de la tanda (la simulación de "escribiendo" de OpenWA ya aporta espera)
-        if (indice < citas.length - 1) {
-          await new Promise(resolve => setTimeout(resolve, PAUSA_ENTRE_ENVIOS_MS));
+          enviados++;
+          detalles.push({
+            citaId: cita.id,
+            paciente: cita.paciente_nombre,
+            hora: cita.hora,
+            estado: 'enviado'
+          });
+        } catch (error: any) {
+          errores++;
+          await registrarErrorEnvio(cita.id, cita.paciente_telefono, error.message);
+          detalles.push({
+            citaId: cita.id,
+            paciente: cita.paciente_nombre,
+            hora: cita.hora,
+            estado: 'error',
+            error: error.message
+          });
         }
-
-      } catch (error: any) {
-        errores++;
-        await registrarErrorEnvio(cita.id, cita.paciente_telefono, error.message);
-        detalles.push({
-          citaId: cita.id,
-          paciente: cita.paciente_nombre,
-          hora: cita.hora,
-          estado: 'error',
-          error: error.message
-        });
-      }
+      }));
     }
 
     return NextResponse.json({

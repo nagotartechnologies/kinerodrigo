@@ -1,27 +1,22 @@
 // Factory para crear y gestionar proveedores de WhatsApp
 import db from '@/lib/db';
 import { WhatsAppProvider } from './providers/base';
-import { OpenWAProvider } from './providers/openwa';
+import { GreenAPIProvider } from './providers/greenapi';
 import { TwilioProvider } from './providers/twilio';
 import { MetaCloudAPIProvider } from './providers/meta';
 import { WassengerProvider } from './providers/wassenger';
 import { UltramsgProvider } from './providers/ultramsg';
 
 // Tipos de proveedores disponibles
-export type ProviderType = 'openwa' | 'twilio' | 'meta' | 'wassenger' | 'ultramsg' | 'auto';
+export type ProviderType = 'greenapi' | 'twilio' | 'meta' | 'wassenger' | 'ultramsg' | 'auto';
 
-// Registro de proveedores (el orden define la prioridad en modo automático)
+// Registro de proveedores
 const providers: Record<string, WhatsAppProvider> = {
-  openwa: new OpenWAProvider(),
+  greenapi: new GreenAPIProvider(),
   twilio: new TwilioProvider(),
   meta: new MetaCloudAPIProvider(),
   wassenger: new WassengerProvider(),
   ultramsg: new UltramsgProvider(),
-};
-
-// Valor legacy guardado en producción cuando el proveedor era Green API
-const PROVEEDORES_LEGACY: Record<string, ProviderType> = {
-  greenapi: 'openwa',
 };
 
 /**
@@ -33,8 +28,7 @@ async function getActiveProviderType(): Promise<ProviderType> {
       'SELECT valor FROM configuraciones WHERE clave = ?'
     ).get('whatsapp_provider');
     
-    const valor = config?.valor ? String(config.valor) : 'auto';
-    return PROVEEDORES_LEGACY[valor] ?? (valor as ProviderType);
+    return (config?.valor as ProviderType) || 'auto';
   } catch (error) {
     return 'auto';
   }

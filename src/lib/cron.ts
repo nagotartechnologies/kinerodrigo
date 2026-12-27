@@ -42,8 +42,8 @@ async function getConfigValue(clave: string, defaultValue: any = ''): Promise<an
   }
 }
 
-// Envíos simultáneos máximos por ola: cada send-text de OpenWA tarda ~5-6 s y
-// las funciones de Netlify cortan alrededor de 26 s.
+// Envíos simultáneos máximos por ola para no superar el timeout de las
+// funciones de Netlify (~26 s) si cada envío tarda varios segundos.
 const MAX_ENVIOS_SIMULTANEOS = 2;
 
 /**
